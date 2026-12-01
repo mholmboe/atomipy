@@ -257,6 +257,10 @@ from .shapes import cut_sphere, cut_cylinder
 from .surface import make_slab
 
 # ===== OpenMM Interface =====
+# Nucleic-acid (DNA/RNA) helix builder + periodic-aware GROMACS topologies
+from .nucleic import build_nucleic, nucleic_forms, complement as nucleic_complement
+from .nucleic_top import write_nucleic_itp, write_nucleic_gmx
+
 try:
     from .openmm_interface import load_minff_into_openmm
 except ImportError:
@@ -306,3 +310,4 @@ __all__ = [
     'cut_sphere', 'cut_cylinder',
     'make_slab',
 ]
+    'build_nucleic', 'nucleic_forms', 'nucleic_complement', 'write_nucleic_itp', 'write_nucleic_gmx',

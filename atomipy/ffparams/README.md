@@ -124,3 +124,18 @@ The source `.itp` files are in `min.ff/`. Use `gmx2json.py` to generate JSON exp
 # Export ALL blocks to a single JSON
 python gmx2json.py -nb min.ff/ffnonbonded_gminff.itp -b min.ff/ffbonded.itp -o gminff_all.json
 ```
+
+## Nucleic acids: `amber14sb_OL24.ff/` (GROMACS)
+
+Unmodified GROMACS port of AMBER ff14SB (protein) + OL24 (DNA/RNA), as distributed
+by the OL force-field developers at <https://fch.upol.cz/ff_ol/> (`amber14sb_OL24.ff.tar.gz`,
+the version with the corrected Na+ parameters; only the build files `Makefile.am`,
+`Makefile.in` and `leap.log` were left out). See `amber14sb_OL24.ff/forcefield.doc`.
+
+atomipy uses it by default in `ap.write_nucleic_gmx` / `ap.write_nucleic_itp`
+(topologies for DNA/RNA from `ap.build_nucleic`, including periodic chains). It is
+also a regular GROMACS force field, usable with `gmx pdb2gmx` after copying the
+directory next to your structure or adding this folder to `$GMXLIB`.
+
+Please cite OL24 if you use it: Zgarbova et al., *J. Chem. Theory Comput.* 21,
+833-846 (2025), and the component papers listed in `forcefield.doc`.

@@ -4,7 +4,7 @@ include README.md
 include CITATION.cff
 include CHANGELOG.md
 recursive-include atomipy/data *.cif *.json *.csv *.txt
-recursive-include atomipy/ffparams *.json *.itp *.md *.prm *.dat *.atp *.n2t *.txt
+recursive-include atomipy/ffparams *.json *.itp *.md *.prm *.dat *.atp *.n2t *.txt *.rtp *.r2b *.arn *.hdb *.tdb *.vsd *.doc
 recursive-include atomipy/structures *.cif *.pdb *.gro *.dat *.txt
 # Keep the notices/licenses that bundled third-party data requires (Avogadro2 BSD-3, etc.)
 recursive-include atomipy/structures LICENSE *.md
