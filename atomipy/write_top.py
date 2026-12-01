@@ -762,7 +762,7 @@ def itp(atoms, Box=None, file_path=None, molecule_name=None, nrexcl=1, comment=N
                 _ff.write('[ angletypes ]\n')
                 _ff.write(';i      j       k\tfunc\tth0\tcth\n')
                 _ff.write('H       Oh      Alo     1       110.0   125.52  ; Al(oct)-O-H\n')
-                _ff.write('H       Oh      Mgo     1       110.0   125.52  ; Mg(oct)-O-H\n')
+                _ff.write('H       Oh      Mgo     1       110.0   50.208  ; Mg(oct)-O-H (Pouvreau 2017, k = 6 kcal/mol/rad^2)\n')
                 _ff.write('Hw      Ow      Hw      1       109.47  383.0   ; H-O-H water\n')
                 _ff.write('\n')
 
@@ -1192,6 +1192,7 @@ def lmp(atoms, Box=None, file_path=None, forcefield=None, rmaxH=1.2, rmaxM=2.45,
     kbH = 441050 / (2 * 4.184 * 10**2)  # For H bonds
     kbM = 0 / (2 * 4.184 * 10**2)       # For other bonds
     KANGLE_H = 125.52 / (2 * 4.184)     # For angles with H
+    KANGLE_H_MG = 50.208 / (2 * 4.184)  # Mg-O-H (Pouvreau et al. 2017: k = 6 kcal/mol/rad^2)
     KANGLE_M = KANGLE / (2 * 4.184)     # For other angles (from KANGLE parameter)
     ANGLE_H = 110                       # Angle value for H-containing angles
 
@@ -1483,7 +1484,7 @@ def lmp(atoms, Box=None, file_path=None, forcefield=None, rmaxH=1.2, rmaxM=2.45,
                     k = KANGLE_WAT
                     theta0 = ANGLE_WAT
                 elif has_h:
-                    k = KANGLE_H
+                    k = KANGLE_H_MG if any(t.startswith('Mg') for t in (type1, type2, type3)) else KANGLE_H
                     theta0 = ANGLE_H
                 else:
                     k = KANGLE_M
@@ -1533,7 +1534,7 @@ def lmp(atoms, Box=None, file_path=None, forcefield=None, rmaxH=1.2, rmaxM=2.45,
                     k = KANGLE_WAT
                     theta0 = ANGLE_WAT
                 elif has_h:
-                    k = KANGLE_H
+                    k = KANGLE_H_MG if any(t.startswith('Mg') for t in (type1, type2, type3)) else KANGLE_H
                     theta0 = ANGLE_H
                 else:
                     k = KANGLE_M
