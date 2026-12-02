@@ -989,6 +989,10 @@ def write_merged_top(
     # a shared '#ifdef POSRES'. Every mineral atom is restrained, so a single -DPOSRES at
     # grompp freezes all mineral slabs. Set None to omit the block entirely.
     posres_fc: Optional[float] = 1000.0,
+    # DNA/RNA chains to merge in, as returned by nucleic_top.write_nucleic_merge_files()
+    # (written into the same directory as out_top). Their renamed AMBER atom/bonded types
+    # are #included before any [ moleculetype ] and their chain .itp files after the mineral.
+    nucleic: Optional[dict] = None,
 ) -> None:
     """
     Write a self-contained GROMACS .top file and a .gro coordinate file for a
@@ -1156,6 +1160,12 @@ def write_merged_top(
                     f.write(_l + '\n')
                 f.write('\n')
 
+        # Nucleic-acid (AMBER, e.g. OL24) atomtypes + bonded types, renamed where they
+        # clash with min.ff. Must also precede every [ moleculetype ].
+        if nucleic:
+            f.write('; Nucleic-acid (AMBER) atom/bonded types\n')
+            f.write(f'#include "{nucleic["types"]}"\n\n')
+
         # Mineral moleculetype(s): one self-contained .itp per slab, #included like the
         # water/ion topologies (local 1-based indexing + a shared '#ifdef POSRES' block).
         if has_mineral:
@@ -1173,6 +1183,13 @@ def write_merged_top(
             f.write('; Organic molecule topologies\n')
             for oitp in _organic_includes:
                 f.write(f'#include "{os.path.basename(oitp)}"\n')
+            f.write('\n')
+
+        # Nucleic-acid chain topologies (types renamed; parameters in the types file)
+        if nucleic:
+            f.write('; Nucleic-acid chains\n')
+            for _nitp in nucleic['itps']:
+                f.write(f'#include "{_nitp}"\n')
             f.write('\n')
 
         # Water model

@@ -392,8 +392,9 @@ def _canon(d):
 # ---------------------------------------------------------------------------
 # Writers
 # ---------------------------------------------------------------------------
-def _write_itp(top, path, molname, ff_name, periodic):
+def _write_itp(top, path, molname, ff_name, periodic, type_map=None):
     ft = top['functypes']
+    type_map = type_map or {}
     q_tot = sum(a['charge'] for a in top['atoms'])
     with open(path, 'w') as f:
         f.write(f'; Nucleic-acid topology written by atomipy (force field {ff_name})\n')
@@ -406,7 +407,7 @@ def _write_itp(top, path, molname, ff_name, periodic):
         qsum = 0.0
         for k, a in enumerate(top['atoms'], 1):
             qsum += a['charge']
-            f.write(f"{k:6d} {a['type']:>5s} {a['resnr']:6d} {a['resname']:>6s} {a['name']:>6s} "
+            f.write(f"{k:6d} {type_map.get(a['type'], a['type']):>5s} {a['resnr']:6d} {a['resname']:>6s} {a['name']:>6s} "
                     f"{k:6d} {a['charge']:10.5f} {a['mass']:9.4f}   ; qtot {qsum:.4f}\n")
 
         def block(title, rows, func, extra=None):
@@ -537,6 +538,131 @@ def write_nucleic_gmx(atoms, Box, prefix, ff=DEFAULT_FF, periodic=None, water=No
         print(f"Wrote {gro}, {topf} and {len(itps)} itp file(s); force field {ffobj.name}, "
               f"net charge {q_tot:+.3f}{', periodic chains' if periodic else ''}")
     return dict(gro=gro, top=topf, itp=itps, charge=q_tot, periodic=periodic)
+
+
+_BONDED_NTYPES = {'bondtypes': 2, 'constrainttypes': 2, 'angletypes': 3, 'dihedraltypes': 4}
+
+
+def _read_atomtype_rows(path):
+    """{name: [tokens]} for every [ atomtypes ] row of an ffnonbonded.itp (ifdef-agnostic)."""
+    rows, sec = {}, None
+    for line in open(path):
+        s = line.split(';')[0].strip()
+        if not s or s.startswith('#'):
+            continue
+        if s.startswith('['):
+            sec = s.strip('[] ').lower()
+            continue
+        if sec == 'atomtypes':
+            tok = s.split()
+            rows.setdefault(tok[0], tok)
+    return rows
+
+
+def write_nucleic_merge_files(atoms, out_dir, prefix='nucleic', ff=DEFAULT_FF, periodic=None,
+                              avoid_ff=None, verbose=True):
+    """Write nucleic-acid topology pieces that can be merged with other force fields.
+
+    ``write_nucleic_gmx`` produces a stand-alone .top that ``#include``s the whole
+    AMBER force field (with its own ``[ defaults ]``). To combine a duplex with a
+    mineral (MINFF/CLAYFF) or organic (GAFF) system in ONE .top, this writes instead:
+
+    * ``<prefix>_types.itp`` -- ``[ atomtypes ]`` for just the AMBER types the chains use,
+      followed by the matching ``[ bondtypes ]/[ angletypes ]/[ dihedraltypes ]`` rows,
+      restricted to those types. AMBER type names that collide with the ones in
+      ``avoid_ff`` (e.g. ``H`` and ``O`` exist in both AMBER and min.ff, with different
+      parameters) are renamed ``<name>_na`` consistently in all of these tables and in
+      the molecule .itp files, so the two parameter sets never override each other.
+      No ``[ defaults ]`` is written: both AMBER and MINFF use comb-rule 2 / sigma-epsilon,
+      so the merged .top's single AMBER-style ``[ defaults ]`` serves both.
+    * ``<prefix>_<chain>.itp`` -- the molecule topology of each chain (types renamed).
+
+    Parameters
+    ----------
+    atoms : list of dict
+        Output of ``build_nucleic``.
+    out_dir : str
+        Directory for the files.
+    ff : str
+        Nucleic-acid force field (default the bundled OL24).
+    avoid_ff : str, optional
+        Name or path of the other force field whose atomtype names must not clash
+        (default: atomipy's bundled ``min.ff``).
+
+    Returns
+    -------
+    dict
+        ``{'types': <file name>, 'itps': [<file names>], 'molnames': [...], 'rename': {...},
+        'periodic': bool, 'charge': float, 'rows': [(atom, row), ...]}`` (file names are
+        relative to ``out_dir``; ``rows`` pairs each input atom with its topology row in
+        .itp order, for writing a matching .gro).
+    """
+    ffdir = find_ff_dir(ff)
+    ffobj = _ForceField(ffdir)
+    if periodic is None:
+        periodic = _looks_periodic(atoms)
+    os.makedirs(out_dir, exist_ok=True)
+    chains = _residues(atoms)
+    tops, used = {}, set()
+    for cid, residues in chains.items():
+        top = build_chain_topology(atoms, residues, ffobj, periodic=periodic)
+        tops[cid] = top
+        used |= {a['type'] for a in top['atoms']}
+
+    other_dir = (find_ff_dir(avoid_ff) if avoid_ff
+                 else os.path.join(_BUNDLED_FF_DIR, 'min.ff'))
+    other = set(_read_atomtype_rows(os.path.join(other_dir, 'ffnonbonded.itp')))
+    rename = {t: t + '_na' for t in sorted(used) if t in other}
+
+    nb_rows = _read_atomtype_rows(os.path.join(ffdir, 'ffnonbonded.itp'))
+    missing = sorted(t for t in used if t not in nb_rows)
+    if missing:
+        raise ValueError(f'atom types not found in {ffobj.name}/ffnonbonded.itp: {missing}')
+
+    keep = set(used) | {'X'}
+    types_name = f'{prefix}_types.itp'
+    with open(os.path.join(out_dir, types_name), 'w') as f:
+        f.write(f'; {ffobj.name} atom/bonded types used by the nucleic-acid chains, for merging\n')
+        f.write('; (defaults section deliberately omitted; clashing AMBER type names renamed: '
+                + (', '.join(f'{k}->{v}' for k, v in rename.items()) or 'none') + ')\n')
+        f.write('[ atomtypes ]\n; name  at.num  mass  charge  ptype  sigma  epsilon\n')
+        for t in sorted(used):
+            tok = list(nb_rows[t])
+            tok[0] = rename.get(t, t)
+            f.write('  '.join(tok) + '\n')
+        sec, ntypes, header = None, 0, None
+        for line in open(os.path.join(ffdir, 'ffbonded.itp')):
+            s = line.split(';')[0].strip()
+            if s.startswith('['):
+                sec = s.strip('[] ').lower()
+                ntypes = _BONDED_NTYPES.get(sec, 0)
+                if ntypes:
+                    f.write('\n' + line.rstrip() + '\n')
+                continue
+            if not ntypes or not s or s.startswith('#'):
+                continue
+            tok = s.split()
+            if not all(t in keep for t in tok[:ntypes]):
+                continue
+            tok[:ntypes] = [rename.get(t, t) for t in tok[:ntypes]]
+            f.write('  '.join(tok) + '\n')
+
+    itps, molnames, rows_all, q_tot = [], [], [], 0.0
+    for cid, top in tops.items():
+        name = f'{prefix}_{cid}.itp'
+        molname = f'NA_{cid}'
+        _write_itp(top, os.path.join(out_dir, name), molname, ffobj.name, periodic,
+                   type_map=rename)
+        itps.append(name)
+        molnames.append(molname)
+        rows_all += [(atoms[r['global_index']], r) for r in top['atoms']]
+        q_tot += sum(r['charge'] for r in top['atoms'])
+    if verbose:
+        print(f"write_nucleic_merge_files: {len(itps)} chain(s), {len(used)} atom types "
+              f"({len(rename)} renamed), net charge {q_tot:+.3f}"
+              f"{', periodic chains' if periodic else ''}")
+    return dict(types=types_name, itps=itps, molnames=molnames, rename=rename,
+                periodic=periodic, charge=q_tot, rows=rows_all)
 
 
 def _include_prefix(ffdir, out_dir):
