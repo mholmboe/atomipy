@@ -593,7 +593,7 @@ def write_nucleic_merge_files(atoms, out_dir, prefix='nucleic', ff=DEFAULT_FF, p
     -------
     dict
         ``{'types': <file name>, 'itps': [<file names>], 'molnames': [...], 'rename': {...},
-        'periodic': bool, 'charge': float, 'rows': [(atom, row), ...]}`` (file names are
+        'periodic': bool, 'charge': float, 'rows': [(atom, row), ...], 'resnames': [...]}`` (file names are
         relative to ``out_dir``; ``rows`` pairs each input atom with its topology row in
         .itp order, for writing a matching .gro).
     """
@@ -661,8 +661,9 @@ def write_nucleic_merge_files(atoms, out_dir, prefix='nucleic', ff=DEFAULT_FF, p
         print(f"write_nucleic_merge_files: {len(itps)} chain(s), {len(used)} atom types "
               f"({len(rename)} renamed), net charge {q_tot:+.3f}"
               f"{', periodic chains' if periodic else ''}")
+    resnames = sorted({r['resname'] for _, r in rows_all})
     return dict(types=types_name, itps=itps, molnames=molnames, rename=rename,
-                periodic=periodic, charge=q_tot, rows=rows_all)
+                periodic=periodic, charge=q_tot, rows=rows_all, resnames=resnames)
 
 
 def _include_prefix(ffdir, out_dir):

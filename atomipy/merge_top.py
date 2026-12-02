@@ -958,6 +958,37 @@ def _hoist_organic_atomtypes(organic_itps, out_top_dir):
     return atomtype_lines, include_names
 
 
+def _mol_sequence_with_nucleic(atoms, nucleic):
+    """Auto ``[ molecules ]`` sequence when nucleic-acid chains are present.
+
+    The generic classifier knows nothing about DNA/RNA residue names, so the chains
+    are recognised here by the residue names of the ``write_nucleic_merge_files``
+    result and named after its ``molnames`` (one molecule per chain, in order). Every
+    other run of atoms (mineral, water, ions, organics) is classified as usual.
+    """
+    from itertools import groupby
+    from .composition import get_mol_sequence
+    nres = set(nucleic.get('resnames', ()))
+    molnames = list(nucleic['molnames'])
+    seq, used = [], 0
+    for is_na, run in groupby(atoms, key=lambda a: a.get('resname') in nres):
+        run = list(run)
+        if not is_na:
+            seq.extend(get_mol_sequence(run))
+            continue
+        n_chains = len({a.get('molid') for a in run})
+        if used + n_chains > len(molnames):
+            raise ValueError(
+                f'{used + n_chains} nucleic-acid molecules found in the atoms but '
+                f'nucleic["molnames"] lists {len(molnames)}')
+        seq.extend((nm, 1) for nm in molnames[used:used + n_chains])
+        used += n_chains
+    if used != len(molnames):
+        raise ValueError(f'nucleic["molnames"] lists {len(molnames)} chains but the atoms '
+                         f'contain {used}')
+    return seq
+
+
 def write_merged_top(
     atoms_merged: AtomList,
     itp_merged:   ITPDict,
@@ -1068,7 +1099,9 @@ def write_merged_top(
               f"({len(mol_counts)} entries, {sum(c for _, c in mol_counts)} molecules) "
               f"in place of the auto-detected {len(_auto)} entries.")
     else:
-        mol_counts: List[Tuple[str, int]] = get_mol_sequence(atoms_merged)
+        mol_counts: List[Tuple[str, int]] = (
+            _mol_sequence_with_nucleic(atoms_merged, nucleic) if nucleic
+            else get_mol_sequence(atoms_merged))
 
         # Reconcile the mineral [ molecules ] counts with the actual mineral moleculetypes.
         # The mineral is written as ONE moleculetype per component (each a single instance
