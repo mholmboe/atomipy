@@ -261,6 +261,7 @@ from .surface import make_slab
 from .nucleic import build_nucleic, nucleic_forms, complement as nucleic_complement
 from .nucleic_top import write_nucleic_itp, write_nucleic_gmx
 
+# ===== OpenMM Interface =====
 try:
     from .openmm_interface import load_minff_into_openmm
 except ImportError:
@@ -309,5 +310,5 @@ __all__ = [
     'build_cell', 'make_lattice', 'lattice_types',
     'cut_sphere', 'cut_cylinder',
     'make_slab',
-]
     'build_nucleic', 'nucleic_forms', 'nucleic_complement', 'write_nucleic_itp', 'write_nucleic_gmx',
+]
