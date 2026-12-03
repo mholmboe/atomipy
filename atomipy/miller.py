@@ -255,6 +255,126 @@ def cut_miller(atoms, Box, h, k, l, level="auto", offset=0.0, side="below",
     )
 
 
+def build_platelet(atoms, Box, edges, radius, center=None, mirror=True,
+                   whole_molecules=True, replicate=None, vacuum=0.0, reindex=True):
+    """Build a finite platelet terminated by a set of Miller (edge) planes.
+
+    Automates the common "hexagonal clay particle" construction: given a mineral
+    cell and the prismatic planes that should terminate its edges, tile the cell,
+    then keep the convex region bounded by those planes placed a fixed distance
+    from the centre. Real clay platelets are hexagons bounded by {hk0} prism faces
+    + the basal (001); pass the 3 edge directions and ``mirror=True`` for a hexagon.
+
+    Built on :func:`cut_planes`, so the heavy geometry (any triclinic/hexagonal
+    cell, whole-molecule termination) is shared.
+
+    Parameters
+    ----------
+    atoms : list of dict
+        Atom records (Cartesian 'x','y','z'); typically a single unit cell.
+    Box : sequence
+        3/6/9-element cell of ``atoms``.
+    edges : sequence
+        Terminating planes as (h,k,l) — or (h,k,i,l) Miller-Bravais, auto-reduced.
+        Each defines ONE face. With ``mirror=True`` its opposite −(h,k,l) is added
+        too, so N directions give a 2N-faced prism (3 → hexagon). Include
+        (0,0,1) to also cap the basal thickness.
+    radius : float
+        Distance (Angstrom) from ``center`` to every face. Equidistant faces give
+        a regular polygon when the faces are symmetry-equivalent. The in-plane
+        platelet "diameter" across opposite faces is ~2·radius.
+    center : sequence of float, optional
+        Cartesian centre of the platelet. Default: the geometric centroid of the
+        (replicated) atoms.
+    mirror : bool
+        Add the opposite −(h,k,l) face for each edge (default True).
+    whole_molecules : bool
+        Keep/drop whole molecules by centroid (clean mineral edges). Default True.
+    replicate : 'auto', sequence of int, or None
+        Tile the cell before cutting. ``'auto'`` tiles enough to span ~2·radius
+        in a and b (and keeps c = 1). A list ``[nx, ny, nz]`` tiles explicitly.
+        ``None`` (default) uses ``atoms`` as given.
+    vacuum : float
+        If > 0, resize the box to the platelet bounding box + this much padding
+        on each side (a finite, centred particle). 0 keeps the (tiled) box.
+    reindex : bool
+        Renumber surviving atoms' 'index' 1..N (default True).
+
+    Returns
+    -------
+    (atoms, Box) : (list of dict, list)
+        Platelet atoms (new list; originals untouched) and the resulting Box.
+    """
+    from .cell_utils import Cell2Box_dim
+
+    if not atoms:
+        return [], list(np.asarray(Box, dtype=float).ravel()) if Box is not None else []
+    if not edges:
+        raise ValueError("build_platelet: 'edges' must contain at least one (h,k,l) plane.")
+
+    cur_atoms = [dict(a) for a in atoms]
+    cur_box = list(np.asarray(Box, dtype=float).ravel())
+    a_len, b_len, c_len, al, be, ga = _cell_from_box(cur_box)
+
+    # 1. Replicate so the cell spans the platelet.
+    if replicate == 'auto':
+        nx = max(1, int(np.ceil(2.0 * radius / max(a_len, 1e-6))) + 2)
+        ny = max(1, int(np.ceil(2.0 * radius / max(b_len, 1e-6))) + 2)
+        replicate = [nx, ny, 1]
+    if replicate is not None:
+        from .replicate import replicate_system
+        # keep_molid=False so each tile's residues get distinct molids — otherwise
+        # whole_molecules would group every tile of a residue as one giant molecule
+        # (centroid near the box middle) and fail to give clean edges.
+        rep = replicate_system(cur_atoms, cur_box, list(replicate),
+                               keep_molid=False, keep_resname=True, renumber_index=True)
+        cur_atoms, cur_box = rep[0], rep[1]
+
+    # 2. Normalise edges to (h,k,l) and add mirrored faces.
+    norm_edges = []
+    for e in edges:
+        e = list(e)
+        if len(e) == 4:
+            e = list(hkil_to_hkl(*e))
+        h, k, l = (int(round(v)) for v in e)
+        if h == 0 and k == 0 and l == 0:
+            continue
+        norm_edges.append((h, k, l))
+        if mirror:
+            norm_edges.append((-h, -k, -l))
+
+    # 3. Centre (fractional) and per-face levels: keep f <= f_center + radius/d.
+    M = _from_frac_matrix(cur_box)
+    Minv = np.linalg.inv(M)
+    cart = np.array([[float(a.get('x', 0.0)), float(a.get('y', 0.0)), float(a.get('z', 0.0))] for a in cur_atoms])
+    if center is None:
+        center_cart = cart.mean(axis=0)
+    else:
+        center_cart = np.asarray(center, dtype=float)
+    center_frac = Minv @ center_cart
+
+    planes = []
+    for (h, k, l) in norm_edges:
+        f_center = float(h * center_frac[0] + k * center_frac[1] + l * center_frac[2])
+        planes.append({'h': h, 'k': k, 'l': l, 'side': 'below', 'level': f_center, 'offset': float(radius)})
+
+    # 4. Carve the convex platelet.
+    out = cut_planes(cur_atoms, cur_box, planes, whole_molecules=whole_molecules, reindex=reindex)
+
+    # 5. Optional vacuum: shrink/pad the box to the platelet + vacuum, centred.
+    if vacuum and vacuum > 0 and out:
+        p = np.array([[a['x'], a['y'], a['z']] for a in out])
+        lo = p.min(axis=0)
+        span = p.max(axis=0) - lo
+        new_cell = [float(span[0] + 2 * vacuum), float(span[1] + 2 * vacuum), float(span[2] + 2 * vacuum), 90.0, 90.0, 90.0]
+        shift = vacuum - lo
+        for a in out:
+            a['x'] += float(shift[0]); a['y'] += float(shift[1]); a['z'] += float(shift[2])
+        cur_box = list(np.asarray(Cell2Box_dim(new_cell), dtype=float).ravel())
+
+    return out, cur_box
+
+
 def miller_planes(
     h,
     k,

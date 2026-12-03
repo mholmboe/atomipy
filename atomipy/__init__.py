@@ -246,7 +246,7 @@ except ImportError:
     pass
 
 # ===== Miller-plane geometry =====
-from .miller import miller_planes, d_spacing, cut_miller, cut_planes, hkil_to_hkl
+from .miller import miller_planes, d_spacing, cut_miller, cut_planes, hkil_to_hkl, build_platelet
 
 # ===== Lattice / unit-cell builder =====
 from .lattice import build_cell, make_lattice, lattice_types
@@ -307,7 +307,7 @@ __all__ = [
     'density_profile', 'rdf_frames', 'density_frames', 'msd', 'displacement_distribution',
     'find_hbonds', 'hbonds_frames', 'vacf', 'tetrahedral_rotation', 'tetrahedral_rotation_files',
     'xrd', 'occupancy_atom', 'atomic_scattering_factors', 'calculate_multiplicity', 'bragg_law',
-    'miller_planes', 'd_spacing', 'cut_miller', 'cut_planes', 'hkil_to_hkl',
+    'miller_planes', 'd_spacing', 'cut_miller', 'cut_planes', 'hkil_to_hkl', 'build_platelet',
     'build_cell', 'make_lattice', 'lattice_types',
     'cut_sphere', 'cut_cylinder',
     'make_slab',
