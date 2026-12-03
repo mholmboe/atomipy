@@ -1447,11 +1447,125 @@ def ionize(ion_type, resname, limits, num_ions, Box=None, min_distance=None, sol
     
     if len(ions) < num_ions:
         print(f"Warning: Could only place {len(ions)} out of {num_ions} requested ions")
-    
+
     return ions
 
 
-def insert(molecule_atoms, limits, Box=None, rotate='random', min_distance=2.0, 
+# Solvent residue names recognised when replacing water with ions (genion-style).
+DEFAULT_SOLVENT_RESNAMES = frozenset({
+    'SOL', 'WAT', 'HOH', 'SPC', 'SPCE', 'TIP3', 'TIP3P', 'T3P',
+    'OPC', 'OPC3', 'TIP4', 'TIP4P', 'TIP5', 'TIP5P', 'WATER',
+})
+
+
+def ionize_into_solvent(atoms, Box, ion_type, resname, num_ions,
+                        solvent_resnames=None, min_distance=3.0):
+    """Place ions by REPLACING random solvent molecules with them (genion-style).
+
+    Unlike :func:`ionize`, which drops ions into empty voids and fails to place
+    anything once a box is fully solvated, this swaps whole solvent molecules for
+    ions. The result therefore does NOT depend on whether solvation ran before or
+    after ionization — callers can place ions in either order.
+
+    Parameters
+    ----------
+    atoms : list of dict
+        The full system (solute + solvent). Not modified; a copy is returned.
+    Box : list or array
+        Box dimensions (first three entries are the box lengths), for the minimum
+        image convention when enforcing the ion-ion ``min_distance``.
+    ion_type, resname : str
+        Ion element/type and residue name (e.g. 'Na', 'Na').
+    num_ions : int
+        Number of ions to place (e.g. the solute's net charge magnitude).
+    solvent_resnames : iterable of str, optional
+        Residue names treated as replaceable solvent. Defaults to the common water
+        model names (:data:`DEFAULT_SOLVENT_RESNAMES`).
+    min_distance : float, optional
+        Minimum ion-ion separation in Angstrom (default 3.0).
+
+    Returns
+    -------
+    list of dict
+        A NEW atom list: the chosen solvent molecules removed, the ions appended,
+        indices renumbered 1-based.
+    """
+    if solvent_resnames is None:
+        solvent_resnames = DEFAULT_SOLVENT_RESNAMES
+    solvent_resnames = {str(r).upper() for r in solvent_resnames}
+
+    atoms = copy.deepcopy(atoms)
+
+    # Group atoms into molecules by molid, preserving first-seen order
+    # (dict preserves insertion order on Python 3.7+).
+    mols = {}
+    for i, a in enumerate(atoms):
+        mols.setdefault(a.get('molid'), []).append(i)
+
+    # A molecule is replaceable only if EVERY atom in it is solvent.
+    solv_molids = [m for m, idxs in mols.items()
+                   if all(str(atoms[i].get('resname', '')).upper() in solvent_resnames for i in idxs)]
+
+    if num_ions > len(solv_molids):
+        print(f"Warning: only {len(solv_molids)} solvent molecule(s) available to replace with "
+              f"{num_ions} requested ion(s); placing {len(solv_molids)}.")
+        num_ions = len(solv_molids)
+
+    # Randomly select solvent molecules, honouring an ion-ion minimum distance.
+    order = list(solv_molids)
+    np.random.shuffle(order)
+    L = np.asarray(Box[:3], dtype=float) if Box is not None else None
+    chosen, positions = [], []
+    for m in order:
+        if len(chosen) >= num_ions:
+            break
+        i0 = mols[m][0]  # water oxygen (first atom of the molecule)
+        p = np.array([atoms[i0]['x'], atoms[i0]['y'], atoms[i0]['z']], dtype=float)
+        ok = True
+        for q in positions:
+            d = p - q
+            if L is not None:
+                d = d - L * np.round(d / L)
+            if np.sqrt(np.dot(d, d)) < min_distance:
+                ok = False
+                break
+        if ok:
+            chosen.append(m)
+            positions.append(p)
+
+    ion_charge_map = {
+        'Na': 1.0, 'K': 1.0, 'Li': 1.0, 'Cs': 1.0, 'Rb': 1.0,
+        'Cl': -1.0, 'F': -1.0, 'Br': -1.0, 'I': -1.0,
+        'Ca': 2.0, 'Mg': 2.0, 'Zn': 2.0, 'Ba': 2.0,
+    }
+    drop = set()
+    for m in chosen:
+        drop.update(mols[m])
+    kept = [a for i, a in enumerate(atoms) if i not in drop]
+    max_molid = max((a.get('molid', 0) or 0 for a in atoms), default=0)
+
+    ions = []
+    for k, p in enumerate(positions, 1):
+        ions.append({
+            'index': 0, 'molid': max_molid + k, 'resname': resname,
+            'type': ion_type, 'element': ion_type,
+            'charge': ion_charge_map.get(ion_type, 0.0),
+            'x': float(p[0]), 'y': float(p[1]), 'z': float(p[2]),
+        })
+
+    out = kept + ions
+    for i, a in enumerate(out, 1):
+        a['index'] = i
+
+    if len(chosen) < num_ions:
+        print(f"Warning: placed {len(chosen)} of {num_ions} ion(s) "
+              f"(ion-ion min_distance {min_distance} Angstrom may be too strict).")
+    else:
+        print(f"Replaced {len(chosen)} solvent molecule(s) with {ion_type} ion(s).")
+    return out
+
+
+def insert(molecule_atoms, limits, Box=None, rotate='random', min_distance=2.0,
            num_molecules=1, solute_atoms=None, type_constraints=None, z_diff=None):
     """
     Insert molecules into a system within specified region limits.

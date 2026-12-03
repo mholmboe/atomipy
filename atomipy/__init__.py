@@ -164,6 +164,7 @@ remove = build.remove
 delete_sites = build.delete_sites
 fuse_atoms = build.fuse_atoms
 ionize = build.ionize
+ionize_into_solvent = build.ionize_into_solvent
 insert = build.insert
 add_H_atom = build.add_H_atom
 adjust_H_atom = build.adjust_H_atom
@@ -287,7 +288,7 @@ __all__ = [
     'triclinic_to_orthogonal', 'orthogonal_to_triclinic', 'get_orthogonal_box', 'get_cell_vectors',
     'direct_cartesian_to_fractional', 'direct_fractional_to_cartesian',
     'replicate_system', 'translate', 'rotate', 'place', 'center', 'update', 'scale', 'bend',
-    'substitute', 'molecule', 'merge', 'slice', 'fit_box', 'remove', 'delete_sites', 'fuse_atoms', 'solvate', 'ionize', 'insert',
+    'substitute', 'molecule', 'merge', 'slice', 'fit_box', 'remove', 'delete_sites', 'fuse_atoms', 'solvate', 'ionize', 'ionize_into_solvent', 'insert',
     'add_H_atom', 'adjust_H_atom', 'adjust_Hw_atom', 'reorder', 'condense', 'create_grid', 'join_and_reorder', 'split_slabs_by_molid',
     'save_node_state', 'load_node_state',
     'is_centrosymmetric_along_z',
