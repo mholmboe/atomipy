@@ -2224,11 +2224,16 @@ def update(*atoms_list, molid=None, use_resname=True, force=False):
         return []
     
     # Normalize field consistency across all structures:
-    # Use the union of all fields and fill missing ones with None to avoid dropping keys
+    # Use the union of all fields and fill missing ones with None to avoid dropping keys.
+    # Union over EVERY atom (not just atoms[0]): in a heterogeneous system the first atom
+    # may lack fields that later atoms carry (e.g. a mineral atom first, then DNA atoms with
+    # chain_id/resnum). Keying off atoms[0] alone silently strips those fields from all atoms,
+    # which breaks downstream consumers such as write_nucleic_merge_files' 5'/3' terminus
+    # detection (it needs per-strand chain_id and per-residue resnum).
     all_fields = set()
     for atoms in atoms_copies:
-        if atoms:
-            all_fields.update(atoms[0].keys())
+        for atom in atoms:
+            all_fields.update(atom.keys())
     for i, atoms in enumerate(atoms_copies):
         if not atoms:
             continue
