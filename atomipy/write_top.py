@@ -194,26 +194,34 @@ def itp(atoms, Box=None, file_path=None, molecule_name=None, nrexcl=1, comment=N
     # If split_system is True and as_top is True, split the system
     if split_system and as_top:
         import os
-        # 1. Separate mineral and solvent/ion atoms
-        mineral_atoms = [atom for atom in atoms if not is_solvent_or_ion(atom)]
-        solvent_or_ion_atoms = [atom for atom in atoms if is_solvent_or_ion(atom)]
-        
-        # Dynamically assign correct contiguous molids to ensure they never lump together
+        # 1. Separate mineral and solvent/ion atoms. Work on COPIES so the caller's
+        #    atom dicts are never mutated (molid/index are reassigned below).
+        mineral_atoms = [dict(atom) for atom in atoms if not is_solvent_or_ion(atom)]
+        solvent_or_ion_atoms = [dict(atom) for atom in atoms if is_solvent_or_ion(atom)]
+
+        # Mineral is written as a single moleculetype (MIN).
         for a in mineral_atoms:
             a['molid'] = 1
-            
-        curr_molid = 2
-        prev_resname = None
-        prev_resnum = None
+
+        # Give each solvent/ion MOLECULE its own contiguous molid. Group by the atoms'
+        # EXISTING per-molecule molid (ap.solvate / ap.ionize assign one molid per
+        # water/ion) — falling back to a resname change. The previous code keyed only
+        # on (resname, resnum); freshly solvated water carries no resnum (defaults to
+        # 1) and a single resname, so every water collapsed into one molecule and
+        # [ molecules ] showed "SOL 1" instead of "SOL N".
+        curr_molid = 1
+        _sentinel = object()
+        prev_src_molid = _sentinel
+        prev_resname = _sentinel
         for a in solvent_or_ion_atoms:
+            src_molid = a.get('molid')
             resname = a.get('resname', 'SOL')
-            resnum = a.get('resnum', 1)
-            if resname != prev_resname or resnum != prev_resnum:
+            if src_molid != prev_src_molid or resname != prev_resname:
                 curr_molid += 1
+                prev_src_molid = src_molid
                 prev_resname = resname
-                prev_resnum = resnum
             a['molid'] = curr_molid
-            
+
         # Re-construct atoms list in the exact reordered order (mineral first, then solvent/ions)
         atoms = mineral_atoms + solvent_or_ion_atoms
         
