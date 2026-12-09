@@ -531,9 +531,12 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
             _mol_local[m] = len(_mol_local) + 1
         _local_resnr.append(_mol_local[m])
     itp = {
-        # nrexcl=2 for inorganic mineral moleculetypes (MINFF/CLAYFF exclude 1-2 neighbours;
-        # nonbonded metal-O interactions must NOT be excluded at 3 bonds). Organics use 3.
-        'moleculetype': {'moleculetype': [_mt_name], 'nrexcl': [2]},
+        # nrexcl=1 for inorganic mineral moleculetypes, matching the MINFF reference
+        # (MATLAB write_minff_itp.m: `nrexcl=1`) and write_top.itp(). Only directly
+        # bonded (1-2) pairs are excluded from nonbonded; this deliberately keeps the
+        # nonbonded metal-O interaction for a bonded edge M-O pair (nrexcl=1 excludes
+        # that pair too — part of the model). Organics still use 3.
+        'moleculetype': {'moleculetype': [_mt_name], 'nrexcl': [1]},
         'atoms': {
             'nr':      local_idx,
             'type':    [a.get('fftype', a.get('type', 'X')) for a in updated_atoms],
