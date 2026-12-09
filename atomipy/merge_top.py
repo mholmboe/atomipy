@@ -476,7 +476,7 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
     def _is_o(ff):     return ff[:1] == 'O'
     def _is_metal(ff): return bool(ff) and not _is_o(ff) and not _is_h(ff) and ff != 'Fs'
 
-    ang_ai, ang_aj, ang_ak, ang_c0, ang_c1, ang_cat = [], [], [], [], [], []
+    ang_ai, ang_aj, ang_ak, ang_c0, ang_c1, ang_cat, ang_lbl = [], [], [], [], [], [], []
     n_metal = n_moh = n_water = 0
     if Angle_index is not None and len(Angle_index) > 0:
         for an in Angle_index:
@@ -508,6 +508,7 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
                 continue                                      # other not in mineral itp
             ang_ai.append(local_idx[ai]); ang_aj.append(local_idx[aj]); ang_ak.append(local_idx[ak])
             ang_c0.append(c0); ang_c1.append(c1); ang_cat.append(cat)
+            ang_lbl.append(f"{t1}-{t2}-{t3}")   # atom-type triplet, ai-aj-ak order
 
     # Name the built mineral moleculetype after the atoms' resname (so a user can
     # name a mineral, e.g. PYRO/KAOL) rather than hard-coding 'MIN'. Defaults to
@@ -548,7 +549,10 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
             'aj':    [local_idx[int(b[1])] for b in filtered_bonds],
             'funct': [1] * len(filtered_bonds),
             'c0':    [''] * len(filtered_bonds),
-            'c1':    [''] * len(filtered_bonds)
+            'c1':    [''] * len(filtered_bonds),
+            # Per-line annotation (ai-aj order): atom-type pair + measured length (nm).
+            'label':   [f"{_atom_fftype(int(b[0]))}-{_atom_fftype(int(b[1]))}" for b in filtered_bonds],
+            'dist_nm': [float(b[2]) / 10.0 if len(b) > 2 else None for b in filtered_bonds],
         } if filtered_bonds else {},
         'angles': {
             'ai':       ang_ai,
@@ -558,6 +562,7 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
             'c0':       ang_c0,                # θ0 (deg): scanned for metal, standard for M-O-H
             'c1':       ang_c1,                # k: standard for M-O-H/H-O-H; '' for metal (Ka at write)
             'category': ang_cat,               # 'metal', 'moh' or 'water'
+            'label':    ang_lbl,               # atom-type triplet (ai-aj-ak order)
         } if ang_ai else {}
     }
     print(f"  _build_mineral_itp: {len(filtered_bonds)} bonded pairs, "
@@ -1300,23 +1305,33 @@ def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1
     n_atoms = 0
     if atoms_sec and 'nr' in atoms_sec:
         f.write('[ atoms ]\n')
-        f.write('; nr  type  resnr  residue  atom  cgnr  charge  mass\n')
+        f.write('; nr  type  resnr  residue  atom  cgnr  charge  mass      ; qtot\n')
         n_atoms = len(atoms_sec['nr'])
+        _qtot = 0.0   # running accumulated charge, reported per line
         for i in range(n_atoms):
             _chg = float(atoms_sec['charge'][i] or 0.0)
             _mass = float(atoms_sec['mass'][i] or 0.0)
+            _qtot += _chg
             f.write(f"{atoms_sec['nr'][i]:>6} {str(atoms_sec['type'][i] or 'X'):<10} "
                     f"{atoms_sec['resnr'][i]:>5} {str(atoms_sec['residue'][i] or 'MIN'):<8} "
                     f"{str(atoms_sec['atom'][i] or 'X'):<8} {atoms_sec['cgnr'][i]:>5} "
-                    f"{_chg:>12.6f} {_mass:>12.6f}\n")
+                    f"{_chg:>12.6f} {_mass:>12.6f}   ; qtot {_qtot:>+10.6f}\n")
         f.write('\n')
 
     bonds = itp.get('bonds', {})
     if bonds and 'ai' in bonds:
+        _blabels = bonds.get('label', [])
+        _bdists = bonds.get('dist_nm', [])
         f.write('[ bonds ]\n')
-        f.write('; ai   aj   funct\n')
+        f.write('; ai   aj   funct   ; type-pair  length(nm)\n')
         for i in range(len(bonds['ai'])):
-            f.write(f"{bonds['ai'][i]:>5} {bonds['aj'][i]:>5} {bonds['funct'][i]:>5}\n")
+            _lbl = _blabels[i] if i < len(_blabels) else ''
+            _d = _bdists[i] if i < len(_bdists) else None
+            _cmt = ''
+            if _lbl or (_d is not None and _d != ''):
+                _dstr = f" {float(_d):.4f}" if (_d is not None and _d != '') else ''
+                _cmt = f" ; {_lbl}{_dstr}"
+            f.write(f"{bonds['ai'][i]:>5} {bonds['aj'][i]:>5} {bonds['funct'][i]:>5}{_cmt}\n")
         f.write('\n')
 
     angles = itp.get('angles', {})
@@ -1325,18 +1340,21 @@ def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1
         cats = angles.get('category', ['metal'] * n)
         c0s  = angles.get('c0', [''] * n)
         c1s  = angles.get('c1', [''] * n)
+        albls = angles.get('label', [])
         f.write('[ angles ]\n')
-        f.write('; ai   aj   ak   funct      th0          cth\n')
+        f.write('; ai   aj   ak   funct      th0          cth   ; type-triplet\n')
         for i in range(n):
             th0 = c0s[i] if i < len(c0s) else ''
             # Metal O-M-O / M-O-M get the chosen Ka; M-O-H keep their standard k.
             kth = f'{float(angle_ka):.3f}' if cats[i] == 'metal' else (c1s[i] if i < len(c1s) else '')
+            _lbl = albls[i] if i < len(albls) else ''
+            _cmt = f" ; {_lbl}" if _lbl else ''
             if th0 != '' and kth != '':
                 f.write(f"{angles['ai'][i]:>5} {angles['aj'][i]:>5} {angles['ak'][i]:>5} "
-                        f"{angles['funct'][i]:>5} {th0:>10} {kth:>12}\n")
+                        f"{angles['funct'][i]:>5} {th0:>10} {kth:>12}{_cmt}\n")
             else:
                 f.write(f"{angles['ai'][i]:>5} {angles['aj'][i]:>5} {angles['ak'][i]:>5} "
-                        f"{angles['funct'][i]:>5}\n")
+                        f"{angles['funct'][i]:>5}{_cmt}\n")
         f.write('\n')
 
     # Shared POSRES block: restrain EVERY atom of this slab. Guarded by the single 'POSRES'
