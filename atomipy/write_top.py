@@ -532,8 +532,9 @@ def itp(atoms, Box=None, file_path=None, molecule_name=None, nrexcl=1, comment=N
         
         # Write atoms section
         f.write("[ atoms ]\n")
-        f.write("; id   attype  resnr resname  atname   cgnr        charge      mass\n")
-        
+        f.write("; id   attype  resnr resname  atname   cgnr        charge      mass      ; qtot\n")
+
+        qtot_running = 0.0  # accumulated charge, reported per line in a trailing comment
         for i, atom in enumerate(atoms, 1):
             at_type = atom.get('fftype') or atom.get('type') or 'X'
             
@@ -586,9 +587,12 @@ def itp(atoms, Box=None, file_path=None, molecule_name=None, nrexcl=1, comment=N
                 
             charge = round(_to_float(atom.get('charge', 0.0)), 6)
             mass = round(_to_float(atom.get('mass', 0.0)), 6)
-            
-            # Write the atom line
-            f.write(f"{i:<7} {at_type:<7} {res_nr:<7} {res_name:<7} {at_name:<7} {i:<7}  {charge:>10.6f}    {mass:>7.4f}\n")
+
+            # Write the atom line, with a trailing comment giving the running
+            # (accumulated) total charge up to and including this atom — handy
+            # for spotting where a system drifts off integer/neutral charge.
+            qtot_running += charge
+            f.write(f"{i:<7} {at_type:<7} {res_nr:<7} {res_name:<7} {at_name:<7} {i:<7}  {charge:>10.6f}    {mass:>7.4f}   ; qtot {qtot_running:>+10.6f}\n")
         
         # Write bonds section if we have bonds
         if Bond_index is not None and len(Bond_index) > 0:
@@ -610,10 +614,12 @@ def itp(atoms, Box=None, file_path=None, molecule_name=None, nrexcl=1, comment=N
                     r = 0.09572  # H bond length in nm (standard value for OH bonds)
                     kb = 441050  # Force constant
                     
-                    # Write bond with parameters
+                    # Write bond with parameters. The trailing comment gives the
+                    # measured bond length (nm) and the atom-type pair, in the
+                    # same order as columns i (a1) and j (a2).
                     at1_type = atoms[a1-1].get('fftype', atoms[a1-1].get('type', ''))
                     at2_type = atoms[a2-1].get('fftype', atoms[a2-1].get('type', ''))
-                    f.write(f"{a1:<5} {a2:<5} {1:<5} {r:<8.4f} {kb:<8.4f} ; {at1_type}-{at2_type}\n")
+                    f.write(f"{a1:<5} {a2:<5} {1:<5} {r:<8.4f} {kb:<8.4f} ; {at1_type}-{at2_type} {dist/10:.4f}\n")
                 else:
                     # Write bond without parameters
                     at1_type = atoms[a1-1].get('fftype', atoms[a1-1].get('type', ''))
