@@ -526,8 +526,13 @@ def run_stage(workdir, stage, struct_in, *, defines=None, gmx="gmx", maxwarn=2,
 
     grompp = [gmx, "grompp", "-f", f"{stage}.mdp", "-c", struct_in, "-p", top,
               "-o", f"{stage}.tpr", "-maxwarn", str(maxwarn)]
-    if restraint:
-        grompp += ["-r", restraint]
+    # Always pass -r. Since GROMACS 2018 grompp requires a reference-coordinate
+    # file whenever position restraints are active (it no longer falls back to
+    # -c), so a stage whose .mdp has `define = -DPOSRES` fails with "Cannot find
+    # position restraint file ... (option -r)" without it. Passing -r is a no-op
+    # when no restraints are defined, so we give it unconditionally, defaulting
+    # to this stage's input structure as the restraint reference.
+    grompp += ["-r", restraint or struct_in]
     if ndx:
         grompp += ["-n", ndx]
     rc = 0
