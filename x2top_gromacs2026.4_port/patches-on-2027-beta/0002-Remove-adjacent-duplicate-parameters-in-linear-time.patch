@@ -1,0 +1,47 @@
+From c39c837ee83fdc92579683e9754e370f5271c6d0 Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Sun, 22 Nov 2026 23:04:32 +0100
+Subject: [PATCH 2/3] Remove adjacent duplicate parameters in linear time
+
+rm2par erased duplicates one element at a time, shifting the rest of
+the vector on every erase, which is quadratic in the number of
+duplicates. Use std::unique with the same predicate in a single pass.
+The result is identical, since each element is compared with the last
+one kept in both versions. Speeds up gen_pad for gmx x2top and pdb2gmx
+on large systems.
+
+Refs #5794
+---
+ src/gromacs/gmxpreprocess/gen_ad.cpp | 16 ++++------------
+ 1 file changed, 4 insertions(+), 12 deletions(-)
+
+diff --git a/src/gromacs/gmxpreprocess/gen_ad.cpp b/src/gromacs/gmxpreprocess/gen_ad.cpp
+index 890ed48b6b..d44649f0f9 100644
+--- a/src/gromacs/gmxpreprocess/gen_ad.cpp
++++ b/src/gromacs/gmxpreprocess/gen_ad.cpp
+@@ -165,18 +165,10 @@ static void rm2par(std::vector<InteractionOfType>* p, peq eq)
+         return;
+     }
+ 
+-    for (auto param = p->begin() + 1; param != p->end();)
+-    {
+-        auto prev = param - 1;
+-        if (eq(*param, *prev))
+-        {
+-            param = p->erase(param);
+-        }
+-        else
+-        {
+-            ++param;
+-        }
+-    }
++    // Removes consecutive duplicates in a single pass. Each element is compared
++    // with the last one kept, exactly as the former element-by-element erase did,
++    // but without shifting the tail of the vector for every duplicate.
++    p->erase(std::unique(p->begin(), p->end(), eq), p->end());
+ }
+ 
+ static void cppar(ArrayRef<const InteractionOfType>                          types,
+-- 
+2.50.0
+

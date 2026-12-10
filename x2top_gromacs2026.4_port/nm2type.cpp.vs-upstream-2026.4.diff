@@ -1,0 +1,45 @@
+--- gromacs-2026.4/src/gromacs/gmxpreprocess/nm2type.cpp	2026-11-03 07:59:16
++++ x2top_gromacs2026.4_port/nm2type.cpp
+@@ -144,6 +144,30 @@
+     return nm;
+ }
+ 
++void free_nm2type(int nnm, t_nm2type* nm2t)
++{
++    for (int i = 0; i < nnm; i++)
++    {
++        sfree(nm2t[i].elem);
++        sfree(nm2t[i].type);
++        for (int j = 0; j < nm2t[i].nbonds; j++)
++        {
++            sfree(nm2t[i].bond[j]);
++        }
++        sfree(nm2t[i].bond);
++        sfree(nm2t[i].blen);
++    }
++    sfree(nm2t);
++}
++
++t_nm2type* rd_nm2type_from_file(const std::filesystem::path& filename, int* nnm)
++{
++    *nnm          = 0;
++    t_nm2type* nm = nullptr;
++    rd_nm2type_file(filename, nnm, &nm);
++    return nm;
++}
++
+ void dump_nm2type(FILE* fp, int nnm, t_nm2type nm2t[])
+ {
+     int i, j;
+@@ -361,6 +385,11 @@
+     sfree(bbb);
+     sfree(n_mask);
+     sfree(m_mask);
++    for (int i = 0; i < maxbond; i++)
++    {
++        sfree(match[i]);
++    }
++    sfree(match);
+ 
+     return nresolved;
+ }

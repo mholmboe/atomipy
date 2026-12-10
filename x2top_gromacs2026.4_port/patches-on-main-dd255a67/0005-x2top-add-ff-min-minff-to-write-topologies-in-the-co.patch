@@ -1,0 +1,419 @@
+From fd21be9aeedc0222ab1ddb3392e0cbcd42d60ade Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Thu, 8 Oct 2026 20:17:43 +0200
+Subject: [PATCH] x2top: add -ff min/minff to write topologies in the compact
+ MINFF format
+
+MINFF (https://github.com/mholmboe/minff) describes mineral systems
+with bonds only to hydrogen and angles whose parameters are measured
+from the structure. Add the 'min' force field (alias 'minff') which
+selects a dedicated writer:
+
+ - [ bonds ] lists bonds involving hydrogen, and with -kb also the
+   measured length and the force constant,
+ - [ angles ] lists the measured angle and force constant, with the
+   atom types as a comment,
+ - no pairs, dihedrals or impropers are written.
+
+For these force fields the defaults of -kb, -kt, -ktH, -nexcl and
+-name are 441050, 500, 110, 1 and MIN. All other force fields write
+exactly what they did before. The min.ff force-field directory itself
+is not part of this change.
+
+MINFF is described in Holmboe, Lavauzelle and Swai, MINFF: A Family of
+Classical Force Fields for Minerals with Tunable Angle Terms, arXiv
+preprint (2026), doi:10.48550/arXiv.2610.18220. The reference is part of
+the help text of x2top.
+---
+ src/gromacs/gmxpreprocess/x2top.cpp | 324 ++++++++++++++++++++++++++--
+ 1 file changed, 311 insertions(+), 13 deletions(-)
+
+diff --git a/src/gromacs/gmxpreprocess/x2top.cpp b/src/gromacs/gmxpreprocess/x2top.cpp
+index 9ba46c354d..5fc88190d6 100644
+--- a/src/gromacs/gmxpreprocess/x2top.cpp
++++ b/src/gromacs/gmxpreprocess/x2top.cpp
+@@ -414,6 +414,230 @@ static void print_pl(FILE*
+     }
+ }
+ 
++/*! \brief Return the name of the atom type of atom \p index, or the atom name if it has none. */
++static std::string atomTypeName(PreprocessingAtomTypes* atypes, const t_atoms* systemAtoms, int index)
++{
++    auto typeName = atypes->atomNameFromAtomType(systemAtoms->atom[index].type);
++    if (typeName.has_value())
++    {
++        return *typeName;
++    }
++    return std::string(*systemAtoms->atomname[index]);
++}
++
++/*! \brief Return the force constant of a bond: parameter 1, else 3, else the first one that is set. */
++static real minffBondForceConstant(const InteractionOfType& bond, real fallback)
++{
++    const auto params = bond.forceParam();
++    if (params.size() > 1 && params[1] != NOTSET && params[1] != 0)
++    {
++        return params[1];
++    }
++    if (params.size() > 3 && params[3] != NOTSET && params[3] != 0)
++    {
++        return params[3];
++    }
++    for (std::size_t i = 1; i < params.size(); i++)
++    {
++        if (params[i] != NOTSET && params[i] != 0)
++        {
++            return params[i];
++        }
++    }
++    return fallback;
++}
++
++/*! \brief Return the force constant of an angle: parameter 1, else 3, else the first one that differs from the angle. */
++static real minffAngleForceConstant(const InteractionOfType& angle)
++{
++    const auto params = angle.forceParam();
++    if (params.size() > 1 && params[1] != NOTSET && params[1] != 0)
++    {
++        return params[1];
++    }
++    if (params.size() > 3 && params[3] != NOTSET && params[3] != 0)
++    {
++        return params[3];
++    }
++    for (const real value : params)
++    {
++        if (value != NOTSET && value != 0 && value != params[0])
++        {
++            return value;
++        }
++    }
++    return 0;
++}
++
++static void writeMinffBondsSection(FILE*                     fp,
++                                   const InteractionsOfType& bonds,
++                                   const rvec                x[],
++                                   bool                      bPBC,
++                                   PbcType                   pbcType,
++                                   const matrix              box,
++                                   const t_atoms*            systemAtoms,
++                                   PreprocessingAtomTypes*   atypes,
++                                   real                      defaultBondForceConstant,
++                                   bool                      bExplicitForceConstant)
++{
++    if (bonds.size() == 0)
++    {
++        return;
++    }
++
++    t_pbc pbc;
++    if (bPBC)
++    {
++        set_pbc(&pbc, pbcTypeForCalculation(pbcType), box);
++    }
++
++    fprintf(fp, "[ bonds ]\n");
++    fprintf(fp, "; i     j       funct");
++    if (bExplicitForceConstant)
++    {
++        fprintf(fp, "     length        k_b");
++    }
++    fprintf(fp, "\n");
++    for (const auto& bond : bonds.interactionTypes)
++    {
++        const int ai = bond.ai();
++        const int aj = bond.aj();
++
++        if (!isHydrogenAtom(systemAtoms, ai) && !isHydrogenAtom(systemAtoms, aj))
++        {
++            continue;
++        }
++
++        const auto params           = bond.forceParam();
++        real       measuredDistance = 0;
++        {
++            rvec dx;
++            if (bPBC)
++            {
++                pbc_dx(&pbc, x[ai], x[aj], dx);
++            }
++            else
++            {
++                rvec_sub(x[ai], x[aj], dx);
++            }
++            measuredDistance = std::sqrt(iprod(dx, dx));
++        }
++
++        real eqDistance = 0;
++        if (!params.empty() && params[0] != NOTSET && params[0] != 0)
++        {
++            eqDistance = params[0];
++        }
++        if (eqDistance <= 0 && bExplicitForceConstant && measuredDistance > 0)
++        {
++            eqDistance = measuredDistance;
++        }
++
++        const std::string typeNameA = atomTypeName(atypes, systemAtoms, ai);
++        const std::string typeNameB = atomTypeName(atypes, systemAtoms, aj);
++
++        if (bExplicitForceConstant)
++        {
++            fprintf(fp,
++                    "%6d %6d %6d %10.4f %12.1f     ; %s-%s\n",
++                    ai + 1,
++                    aj + 1,
++                    1,
++                    eqDistance,
++                    minffBondForceConstant(bond, defaultBondForceConstant),
++                    typeNameA.c_str(),
++                    typeNameB.c_str());
++        }
++        else
++        {
++            fprintf(fp, "%6d %6d %6d     ; %s-%s\n", ai + 1, aj + 1, 1, typeNameA.c_str(), typeNameB.c_str());
++        }
++    }
++    fprintf(fp, "\n");
++}
++
++static void writeMinffAnglesSection(FILE*                     fp,
++                                    const InteractionsOfType& angles,
++                                    const rvec                x[],
++                                    bool                      bPBC,
++                                    PbcType                   pbcType,
++                                    const matrix              box,
++                                    const t_atoms*            systemAtoms,
++                                    PreprocessingAtomTypes*   atypes)
++{
++    if (angles.size() == 0)
++    {
++        return;
++    }
++
++    t_pbc pbc;
++    if (bPBC)
++    {
++        set_pbc(&pbc, pbcTypeForCalculation(pbcType), box);
++    }
++
++    fprintf(fp, "[ angles ]\n");
++    fprintf(fp, "; i    j   k   type   theta   force.c.\n");
++    for (const auto& angle : angles.interactionTypes)
++    {
++        const int ai = angle.ai();
++        const int aj = angle.aj();
++        const int ak = angle.ak();
++
++        rvec r_ij, r_kj;
++        real costh;
++        int  t1, t2;
++        real thetaDegrees =
++                c_rad2Deg
++                * bond_angle(x[ai], x[aj], x[ak], bPBC ? &pbc : nullptr, r_ij, r_kj, &costh, &t1, &t2);
++
++        const std::string typeNameA = atomTypeName(atypes, systemAtoms, ai);
++        const std::string typeNameB = atomTypeName(atypes, systemAtoms, aj);
++        const std::string typeNameC = atomTypeName(atypes, systemAtoms, ak);
++
++        fprintf(fp,
++                "%6d %6d %6d %6d %10.2f %10.2f     ; %s-%s-%s\n",
++                ai + 1,
++                aj + 1,
++                ak + 1,
++                1,
++                thetaDegrees,
++                minffAngleForceConstant(angle),
++                typeNameA.c_str(),
++                typeNameB.c_str(),
++                typeNameC.c_str());
++    }
++    fprintf(fp, "\n");
++}
++
++static void writeMinffTopology(FILE*                   fp,
++                               const char*             molname,
++                               int                     nrexcl,
++                               t_atoms*                atoms,
++                               PreprocessingAtomTypes* atypes,
++                               const EnumerationArray<InteractionFunction, InteractionsOfType>& plist,
++                               t_excls*     excls,
++                               const rvec   x[],
++                               bool         bPBC,
++                               PbcType      pbcType,
++                               const matrix box,
++                               real         kb,
++                               bool         bExplicitBondConstant)
++{
++    fprintf(fp, "[ moleculetype ]\n");
++    fprintf(fp, "; %-15s %5s\n", "Name", "nrexcl");
++    fprintf(fp, "%-15s %5d\n\n", molname, nrexcl);
++
++    print_atoms(fp, atypes, atoms, FALSE);
++
++    writeMinffBondsSection(
++            fp, plist[InteractionFunction::Bonds], x, bPBC, pbcType, box, atoms, atypes, kb, bExplicitBondConstant);
++
++    print_excl(fp, atoms->nr, excls);
++
++    writeMinffAnglesSection(fp, plist[InteractionFunction::Angles], x, bPBC, pbcType, box, atoms, atypes);
++}
++
+ static void print_rtp(const char*                                                      filenm,
+                       const char*                                                      title,
+                       t_atoms*                                                         atoms,
+@@ -464,12 +688,26 @@ int gmx_x2top(int argc, char* argv[])
+         "The force fields somewhat supported currently are:[PAR]",
+         "G53a5  GROMOS96 53a5 Forcefield (official distribution)[PAR]",
+         "oplsaa OPLS-AA/L all-atom force field (2001 aminoacid dihedrals)[PAR]",
++        "min    MINFF force field for minerals (alias: minff)[PAR]",
+         "The corresponding data files can be found in the library directory",
+         "with name [TT]atomname2type.n2t[tt]. Check Chapter 5 of the manual for more",
+         "information about file formats. By default, the force field selection",
+         "is interactive, but you can use the [TT]-ff[tt] option to specify",
+         "one of the short names above on the command line instead. In that",
+         "case [THISMODULE] just looks for the corresponding file.[PAR]",
++        "The MINFF force field is described in Holmboe, Lavauzelle and Swai, MINFF: A Family of",
++        "Classical Force Fields for Minerals with Tunable Angle Terms, arXiv preprint (2026),",
++        "doi:10.48550/arXiv.2610.18220, and its parameters are available at",
++        "https://github.com/mholmboe/minff.[PAR]",
++        "With [TT]-ff min[tt] (or [TT]-ff minff[tt]) the topology is written in the compact",
++        "MINFF format. Only bonds involving hydrogen are listed in [TT][ bonds ][tt],",
++        "without parameters unless [TT]-kb[tt] is given, and the [TT][ angles ][tt]",
++        "get the measured angle and the force constant, annotated with the atom types.",
++        "No pairs or dihedrals are written. For these force fields the defaults are",
++        "441050 for [TT]-kb[tt], 500 for [TT]-kt[tt], 110 for [TT]-ktH[tt], 1 for",
++        "[TT]-nexcl[tt] and MIN for [TT]-name[tt]. The bonded parameters are measured",
++        "from the structure, with periodic boundary conditions taken into account when",
++        "[TT]-pbc[tt] is set.[PAR]",
+         "Hydrogen atoms (for [TT]-ktH[tt]) are recognized from the atomic mass given in the",
+         "[TT]atomname2type.n2t[tt] file (below 2.5 u), otherwise from the element column of a",
+         "[REF].pdb[ref] file, and as a last resort from the atom name starting with an H.[PAR]",
+@@ -494,7 +732,7 @@ int gmx_x2top(int argc, char* argv[])
+     matrix                                                    box; /* box length matrix */
+     int               natoms; /* number of atoms in one molecule  */
+     PbcType           pbcType;
+-    bool              bRTP, bTOP, bOPLS;
++    bool              bRTP, bTOP, bOPLS, bMinff;
+     real              qtot, mtot;
+     gmx_output_env_t* oenv;
+ 
+@@ -591,10 +829,41 @@ int gmx_x2top(int argc, char* argv[])
+ 
+ 
+     /* Force field selection, interactive or direct */
++    if (std::strcmp(ff, "minff") == 0)
++    {
++        ff = "min";
++    }
+     auto ffdir = choose_ff(
+             std::strcmp(ff, "select") == 0 ? nullptr : ff, forcefield, sizeof(forcefield), logger);
+ 
+-    bOPLS = (std::strcmp(forcefield, "oplsaa") == 0);
++    bOPLS  = (std::strcmp(forcefield, "oplsaa") == 0);
++    bMinff = (std::strcmp(forcefield, "min") == 0);
++
++    const bool bKbSet = opt2parg_bSet("-kb", asize(pa), pa);
++    if (bMinff)
++    {
++        if (!opt2parg_bSet("-nexcl", asize(pa), pa))
++        {
++            nrexcl                     = 1;
++            rtp_header_settings.nrexcl = nrexcl;
++        }
++        if (!bKbSet)
++        {
++            kb = 441050;
++        }
++        if (!opt2parg_bSet("-kt", asize(pa), pa))
++        {
++            kt = 500;
++        }
++        if (!opt2parg_bSet("-ktH", asize(pa), pa))
++        {
++            ktHydrogen = 110;
++        }
++        if (!opt2parg_bSet("-name", asize(pa), pa))
++        {
++            molnm = "MIN";
++        }
++    }
+ 
+ 
+     mymol.name = gmx_strdup(molnm);
+@@ -655,10 +924,15 @@ int gmx_x2top(int argc, char* argv[])
+             .appendTextFormatted("Generating angles and dihedrals from bonds...");
+     gen_pad(atoms, arrayRefFromArray(&rtp_header_settings, 1), plist, excls, {}, TRUE, {}, {});
+ 
+-    if (!bPairs)
++    if (!bPairs || bMinff)
+     {
+         plist[InteractionFunction::LennardJones14].interactionTypes.clear();
+     }
++    if (bMinff)
++    {
++        plist[InteractionFunction::ProperDihedrals].interactionTypes.clear();
++        plist[InteractionFunction::ImproperDihedrals].interactionTypes.clear();
++    }
+     GMX_LOG(logger.info)
+             .asParagraph()
+             .appendTextFormatted(
+@@ -678,6 +952,11 @@ int gmx_x2top(int argc, char* argv[])
+     set_force_const(plist, atoms, kb, kt, ktHydrogen, kp, bRound, bParam);
+ 
+     cgnr = set_cgnr(atoms, bUsePDBcharge, &qtot, &mtot);
++    if (bMinff)
++    {
++        // MINFF molecules are a single charge group
++        std::fill(cgnr, cgnr + atoms->nr, 1);
++    }
+     GMX_LOG(logger.info).asParagraph().appendTextFormatted("Total charge is %g, total mass is %g", qtot, mtot);
+     if (bOPLS)
+     {
+@@ -690,16 +969,35 @@ int gmx_x2top(int argc, char* argv[])
+         fp = ftp2FILE(efTOP, NFILE, fnm, "w");
+         print_top_header(fp, ftp2fn(efTOP, NFILE, fnm), TRUE, ffdir, 1.0);
+ 
+-        write_top(fp,
+-                  {},
+-                  mymol.name.c_str(),
+-                  atoms,
+-                  FALSE,
+-                  bts,
+-                  plist,
+-                  excls,
+-                  &atypes,
+-                  rtp_header_settings.nrexcl);
++        if (bMinff)
++        {
++            writeMinffTopology(fp,
++                               mymol.name.c_str(),
++                               rtp_header_settings.nrexcl,
++                               atoms,
++                               &atypes,
++                               plist,
++                               excls,
++                               x,
++                               bPBC,
++                               pbcType,
++                               box,
++                               kb,
++                               bKbSet);
++        }
++        else
++        {
++            write_top(fp,
++                      {},
++                      mymol.name.c_str(),
++                      atoms,
++                      FALSE,
++                      bts,
++                      plist,
++                      excls,
++                      &atypes,
++                      rtp_header_settings.nrexcl);
++        }
+         print_top_mols(fp, mymol.name.c_str(), forceField, nullptr, {}, arrayRefFromArray(&mymol, 1));
+ 
+         gmx_ffclose(fp);

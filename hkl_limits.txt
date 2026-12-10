@@ -1,0 +1,6 @@
+Maximum Miller indices used in XRD calculation:
+h_max = 11
+k_max = 11
+l_max = 11
+Total reflections generated: 12166
+Valid reflections in 2θ range: 3238

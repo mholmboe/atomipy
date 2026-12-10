@@ -1,0 +1,93 @@
+From 50a02e7fcc4f922691d49a2730483e034169564a Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Thu, 8 Oct 2026 20:17:43 +0200
+Subject: [PATCH] x2top: take the periodic boundary type from the input
+ structure
+
+Bonds were found with automatic PBC detection while angles and
+dihedrals always assumed full xyz periodicity, regardless of what the
+input file says. Use the PBC type that was read with the coordinates
+for both, so e.g. slab (xy) systems are treated consistently. A
+structure without a box keeps the automatic detection. Output for
+ordinary fully periodic input is unchanged.
+---
+ src/gromacs/gmxpreprocess/x2top.cpp | 24 +++++++++++++++++++-----
+ 1 file changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/src/gromacs/gmxpreprocess/x2top.cpp b/src/gromacs/gmxpreprocess/x2top.cpp
+index 49e1055ce3..381bdf0b83 100644
+--- a/src/gromacs/gmxpreprocess/x2top.cpp
++++ b/src/gromacs/gmxpreprocess/x2top.cpp
+@@ -114,6 +114,14 @@ static bool is_bond(int nnm, t_nm2type nmt[], const char* ai, const char* aj, re
+     return FALSE;
+ }
+ 
++/*! \brief Return the PBC type to use for distance calculations on the input structure.
++ *
++ * Structures without a box (PbcType::No) get the automatic detection of set_pbc(). */
++static PbcType pbcTypeForCalculation(PbcType pbcType)
++{
++    return (pbcType == PbcType::No) ? PbcType::Unset : pbcType;
++}
++
+ static void mk_bonds(int                 nnm,
+                      t_nm2type           nmt[],
+                      t_atoms*            atoms,
+@@ -121,6 +129,7 @@ static void mk_bonds(int                 nnm,
+                      InteractionsOfType* bond,
+                      int                 nbond[],
+                      bool                bPBC,
++                     PbcType             pbcType,
+                      matrix              box)
+ {
+     int   i, j;
+@@ -131,7 +140,7 @@ static void mk_bonds(int                 nnm,
+     std::array<real, MAXFORCEPARAM> forceParam = { 0.0 };
+     if (bPBC)
+     {
+-        set_pbc(&pbc, PbcType::Unset, box);
++        set_pbc(&pbc, pbcTypeForCalculation(pbcType), box);
+     }
+     for (i = 0; (i < atoms->nr); i++)
+     {
+@@ -276,7 +285,12 @@ static void set_force_const(EnumerationArray<InteractionFunction, InteractionsOf
+     lo_set_force_const(&plist[InteractionFunction::ProperDihedrals], c, 3, bRound, TRUE, bParam);
+ }
+ 
+-static void calc_angles_dihs(InteractionsOfType* ang, InteractionsOfType* dih, const rvec x[], bool bPBC, matrix box)
++static void calc_angles_dihs(InteractionsOfType* ang,
++                             InteractionsOfType* dih,
++                             const rvec          x[],
++                             bool                bPBC,
++                             PbcType             pbcType,
++                             matrix              box)
+ {
+     int   t1, t2, t3;
+     rvec  r_ij, r_kj, r_kl, m, n;
+@@ -285,7 +299,7 @@ static void calc_angles_dihs(InteractionsOfType* ang, InteractionsOfType* dih, c
+ 
+     if (bPBC)
+     {
+-        set_pbc(&pbc, PbcType::Xyz, box);
++        set_pbc(&pbc, pbcTypeForCalculation(pbcType), box);
+     }
+     for (auto& angle : ang->interactionTypes)
+     {
+@@ -569,7 +583,7 @@ int gmx_x2top(int argc, char* argv[])
+     }
+     GMX_LOG(logger.info).asParagraph().appendTextFormatted("Generating bonds from distances...");
+     snew(nbonds, atoms->nr);
+-    mk_bonds(nnm, nm2t, atoms, x, &(plist[InteractionFunction::Bonds]), nbonds, bPBC, box);
++    mk_bonds(nnm, nm2t, atoms, x, &(plist[InteractionFunction::Bonds]), nbonds, bPBC, pbcType, box);
+ 
+     PreprocessingAtomTypes atypes;
+     set_atom_type(&atypes, atoms, &(plist[InteractionFunction::Bonds]), nbonds, nnm, nm2t, logger);
+@@ -599,7 +613,7 @@ int gmx_x2top(int argc, char* argv[])
+                     atoms->nr);
+ 
+     calc_angles_dihs(
+-            &plist[InteractionFunction::Angles], &plist[InteractionFunction::ProperDihedrals], x, bPBC, box);
++            &plist[InteractionFunction::Angles], &plist[InteractionFunction::ProperDihedrals], x, bPBC, pbcType, box);
+ 
+     set_force_const(plist, kb, kt, kp, bRound, bParam);
+ 

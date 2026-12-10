@@ -1,0 +1,148 @@
+From 800f466735cb25578b50171fd68e74eb3804798b Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Thu, 8 Oct 2026 20:17:43 +0200
+Subject: [PATCH] x2top: add -ktH for the force constant of angles involving
+ hydrogen
+
+Allow a separate angle force constant for angles in which at least one
+atom is a hydrogen. Hydrogens are identified from the atomic mass that
+the n2t table gives the atom (below 2.5 u, which covers deuterium),
+otherwise from the element column of a PDB file, and only as a last
+resort from the atom name. Going by the table first means an atom
+named Ho is a hydroxyl hydrogen when the table says so. The default of -ktH is
+negative, which keeps using -kt for every angle, so existing behavior
+is unchanged.
+---
+ src/gromacs/gmxpreprocess/x2top.cpp | 70 ++++++++++++++++++++++++++---
+ 1 file changed, 65 insertions(+), 5 deletions(-)
+
+diff --git a/src/gromacs/gmxpreprocess/x2top.cpp b/src/gromacs/gmxpreprocess/x2top.cpp
+index 2d72d0e73d..9676d9388d 100644
+--- a/src/gromacs/gmxpreprocess/x2top.cpp
++++ b/src/gromacs/gmxpreprocess/x2top.cpp
+@@ -35,10 +35,12 @@
+ 
+ #include "x2top.h"
+ 
++#include <cctype>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstring>
+ 
++#include <algorithm>
+ #include <array>
+ #include <filesystem>
+ #include <optional>
+@@ -263,12 +265,42 @@ static void lo_set_force_const(InteractionsOfType* plist, real c[], int nrfp, bo
+     }
+ }
+ 
++/*! \brief Return whether the atom is a hydrogen (or deuterium).
++ *
++ * The mass that the n2t table gave the atom is used first, since that table is made for the
++ * structure at hand (an atom named "Ho" is then a hydroxyl hydrogen when the table says 1.008 u,
++ * not holmium). Without a mass the element column of a PDB file is used, and as a last resort
++ * the atom name: its first letter (skipping leading blanks and digits, as in "1HB") has to be an H. */
++static bool isHydrogenAtom(const t_atoms* atoms, int atomIndex)
++{
++    const t_atom& atom = atoms->atom[atomIndex];
++    // Hydrogen is 1.008 u and deuterium 2.014 u, all other elements are heavier than 4 u
++    constexpr real c_maxHydrogenMass = 2.5;
++    if (atom.m > 0)
++    {
++        return (atom.m < c_maxHydrogenMass);
++    }
++    if (atom.elem[0] != '\0')
++    {
++        const int element = std::toupper(static_cast<unsigned char>(atom.elem[0]));
++        return (atom.elem[1] == '\0' && (element == 'H' || element == 'D'));
++    }
++    const char* name = *atoms->atomname[atomIndex];
++    while (*name != '\0' && !std::isalpha(static_cast<unsigned char>(*name)))
++    {
++        ++name;
++    }
++    return (*name == 'H' || *name == 'h');
++}
++
+ static void set_force_const(gmx::EnumerationArray<InteractionFunction, InteractionsOfType>& plist,
++                            const t_atoms*                                                  atoms,
+                             real                                                            kb,
+                             real                                                            kt,
+-                            real                                                            kp,
+-                            bool                                                            bRound,
+-                            bool                                                            bParam)
++                            real ktHydrogen,
++                            real kp,
++                            bool bRound,
++                            bool bParam)
+ {
+     real c[MAXFORCEPARAM];
+ 
+@@ -277,6 +309,25 @@ static void set_force_const(gmx::EnumerationArray<InteractionFunction, Interacti
+     lo_set_force_const(&plist[InteractionFunction::Bonds], c, 2, bRound, FALSE, bParam);
+     c[1] = kt;
+     lo_set_force_const(&plist[InteractionFunction::Angles], c, 2, bRound, FALSE, bParam);
++    if (bParam && ktHydrogen >= 0)
++    {
++        // Angles that involve a hydrogen get their own force constant
++        const int nrfp = interaction_function[InteractionFunction::Angles].nrfpA;
++        for (auto& angle : plist[InteractionFunction::Angles].interactionTypes)
++        {
++            const auto angleAtoms = angle.atoms();
++            if (std::any_of(angleAtoms.begin(),
++                            angleAtoms.end(),
++                            [atoms](int atomIndex) { return isHydrogenAtom(atoms, atomIndex); }))
++            {
++                angle.setForceParameter(1, ktHydrogen);
++                if (nrfp > 1)
++                {
++                    angle.setForceParameter(nrfp + 1, ktHydrogen);
++                }
++            }
++        }
++    }
+     c[1] = kp;
+     c[2] = 3;
+     lo_set_force_const(&plist[InteractionFunction::ProperDihedrals], c, 3, bRound, TRUE, bParam);
+@@ -416,6 +467,9 @@ int gmx_x2top(int argc, char* argv[])
+         "is interactive, but you can use the [TT]-ff[tt] option to specify",
+         "one of the short names above on the command line instead. In that",
+         "case [THISMODULE] just looks for the corresponding file.[PAR]",
++        "Hydrogen atoms (for [TT]-ktH[tt]) are recognized from the atomic mass given in the",
++        "[TT]atomname2type.n2t[tt] file (below 2.5 u), otherwise from the element column of a",
++        "[REF].pdb[ref] file, and as a last resort from the atom name starting with an H.[PAR]",
+     };
+     const char* bugs[] = {
+         "The atom type selection is primitive. Virtually no chemical knowledge is used",
+@@ -445,7 +499,7 @@ int gmx_x2top(int argc, char* argv[])
+                        { efTOP, "-o", "out", ffOPTWR },
+                        { efRTP, "-r", "out", ffOPTWR } };
+ #define NFILE asize(fnm)
+-    real              kb = 4e5, kt = 400, kp = 5;
++    real              kb = 4e5, kt = 400, ktHydrogen = -1, kp = 5;
+     PreprocessResidue rtp_header_settings;
+     bool              bRemoveDihedralIfWithImproper = FALSE;
+     bool              bGenerateHH14Interactions     = TRUE;
+@@ -498,6 +552,12 @@ int gmx_x2top(int argc, char* argv[])
+         { "-round", FALSE, etBOOL, { &bRound }, "Round off measured values" },
+         { "-kb", FALSE, etREAL, { &kb }, "Bonded force constant (kJ/mol/nm^2)" },
+         { "-kt", FALSE, etREAL, { &kt }, "Angle force constant (kJ/mol/rad^2)" },
++        { "-ktH",
++                       FALSE,
++                       etREAL,
++                       { &ktHydrogen },
++                       "Angle force constant for angles involving hydrogen atoms (kJ/mol/rad^2). "
++                                    "Negative means use [TT]-kt[tt] for all angles" },
+         { "-kp", FALSE, etREAL, { &kp }, "Dihedral angle force constant (kJ/mol/rad^2)" }
+     };
+ 
+@@ -611,7 +671,7 @@ int gmx_x2top(int argc, char* argv[])
+     calc_angles_dihs(
+             &plist[InteractionFunction::Angles], &plist[InteractionFunction::ProperDihedrals], x, bPBC, pbcType, box);
+ 
+-    set_force_const(plist, kb, kt, kp, bRound, bParam);
++    set_force_const(plist, atoms, kb, kt, ktHydrogen, kp, bRound, bParam);
+ 
+     cgnr = set_cgnr(atoms, bUsePDBcharge, &qtot, &mtot);
+     GMX_LOG(logger.info).asParagraph().appendTextFormatted("Total charge is %g, total mass is %g", qtot, mtot);

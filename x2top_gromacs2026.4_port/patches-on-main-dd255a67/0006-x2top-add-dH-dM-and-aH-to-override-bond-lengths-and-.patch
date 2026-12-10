@@ -1,0 +1,223 @@
+From a709b4acf2f6115dc140f9e1e11aaad994cfe5c5 Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Thu, 8 Oct 2026 20:17:43 +0200
+Subject: [PATCH] x2top: add -dH, -dM and -aH to override bond lengths and
+ angles in MINFF output
+
+MINFF topologies are often written with idealized hydrogen geometry
+rather than the measured one. For the MINFF format add
+
+ -dH  bond length to print for bonds involving hydrogen,
+ -dM  bond length to print for all bonds,
+ -aH  angle to print for angles involving hydrogen.
+
+Giving -dH or -dM (like -kb) also prints the length and force constant
+columns of [ bonds ]. The options have no effect on other force fields.
+---
+ src/gromacs/gmxpreprocess/x2top.cpp | 113 ++++++++++++++++++++++++----
+ 1 file changed, 98 insertions(+), 15 deletions(-)
+
+diff --git a/src/gromacs/gmxpreprocess/x2top.cpp b/src/gromacs/gmxpreprocess/x2top.cpp
+index 5fc88190d6..c29e01ddf7 100644
+--- a/src/gromacs/gmxpreprocess/x2top.cpp
++++ b/src/gromacs/gmxpreprocess/x2top.cpp
+@@ -478,7 +478,9 @@ static void writeMinffBondsSection(FILE*                     fp,
+                                    const t_atoms*            systemAtoms,
+                                    PreprocessingAtomTypes*   atypes,
+                                    real                      defaultBondForceConstant,
+-                                   bool                      bExplicitForceConstant)
++                                   bool                      bExplicitForceConstant,
++                                   std::optional<real>       hydrogenBondOverrideDistance,
++                                   std::optional<real>       bondLengthOverrideDistance)
+ {
+     if (bonds.size() == 0)
+     {
+@@ -524,7 +526,16 @@ static void writeMinffBondsSection(FILE*                     fp,
+         }
+ 
+         real eqDistance = 0;
+-        if (!params.empty() && params[0] != NOTSET && params[0] != 0)
++        if (hydrogenBondOverrideDistance.has_value()
++            && (isHydrogenAtom(systemAtoms, ai) || isHydrogenAtom(systemAtoms, aj)))
++        {
++            eqDistance = hydrogenBondOverrideDistance.value();
++        }
++        else if (bondLengthOverrideDistance.has_value())
++        {
++            eqDistance = bondLengthOverrideDistance.value();
++        }
++        else if (!params.empty() && params[0] != NOTSET && params[0] != 0)
+         {
+             eqDistance = params[0];
+         }
+@@ -563,7 +574,8 @@ static void writeMinffAnglesSection(FILE*                     fp,
+                                     PbcType                   pbcType,
+                                     const matrix              box,
+                                     const t_atoms*            systemAtoms,
+-                                    PreprocessingAtomTypes*   atypes)
++                                    PreprocessingAtomTypes*   atypes,
++                                    std::optional<real>       hydrogenAngleOverrideDegrees)
+ {
+     if (angles.size() == 0)
+     {
+@@ -590,6 +602,12 @@ static void writeMinffAnglesSection(FILE*                     fp,
+         real thetaDegrees =
+                 c_rad2Deg
+                 * bond_angle(x[ai], x[aj], x[ak], bPBC ? &pbc : nullptr, r_ij, r_kj, &costh, &t1, &t2);
++        if (hydrogenAngleOverrideDegrees.has_value()
++            && (isHydrogenAtom(systemAtoms, ai) || isHydrogenAtom(systemAtoms, aj)
++                || isHydrogenAtom(systemAtoms, ak)))
++        {
++            thetaDegrees = hydrogenAngleOverrideDegrees.value();
++        }
+ 
+         const std::string typeNameA = atomTypeName(atypes, systemAtoms, ai);
+         const std::string typeNameB = atomTypeName(atypes, systemAtoms, aj);
+@@ -616,13 +634,16 @@ static void writeMinffTopology(FILE*                   fp,
+                                t_atoms*                atoms,
+                                PreprocessingAtomTypes* atypes,
+                                const EnumerationArray<InteractionFunction, InteractionsOfType>& plist,
+-                               t_excls*     excls,
+-                               const rvec   x[],
+-                               bool         bPBC,
+-                               PbcType      pbcType,
+-                               const matrix box,
+-                               real         kb,
+-                               bool         bExplicitBondConstant)
++                               t_excls*            excls,
++                               const rvec          x[],
++                               bool                bPBC,
++                               PbcType             pbcType,
++                               const matrix        box,
++                               real                kb,
++                               bool                bExplicitBondConstant,
++                               std::optional<real> hydrogenBondOverrideDistance,
++                               std::optional<real> bondLengthOverrideDistance,
++                               std::optional<real> hydrogenAngleOverrideDegrees)
+ {
+     fprintf(fp, "[ moleculetype ]\n");
+     fprintf(fp, "; %-15s %5s\n", "Name", "nrexcl");
+@@ -630,12 +651,23 @@ static void writeMinffTopology(FILE*                   fp,
+ 
+     print_atoms(fp, atypes, atoms, FALSE);
+ 
+-    writeMinffBondsSection(
+-            fp, plist[InteractionFunction::Bonds], x, bPBC, pbcType, box, atoms, atypes, kb, bExplicitBondConstant);
++    writeMinffBondsSection(fp,
++                           plist[InteractionFunction::Bonds],
++                           x,
++                           bPBC,
++                           pbcType,
++                           box,
++                           atoms,
++                           atypes,
++                           kb,
++                           bExplicitBondConstant,
++                           hydrogenBondOverrideDistance,
++                           bondLengthOverrideDistance);
+ 
+     print_excl(fp, atoms->nr, excls);
+ 
+-    writeMinffAnglesSection(fp, plist[InteractionFunction::Angles], x, bPBC, pbcType, box, atoms, atypes);
++    writeMinffAnglesSection(
++            fp, plist[InteractionFunction::Angles], x, bPBC, pbcType, box, atoms, atypes, hydrogenAngleOverrideDegrees);
+ }
+ 
+ static void print_rtp(const char*                                                      filenm,
+@@ -707,7 +739,11 @@ int gmx_x2top(int argc, char* argv[])
+         "441050 for [TT]-kb[tt], 500 for [TT]-kt[tt], 110 for [TT]-ktH[tt], 1 for",
+         "[TT]-nexcl[tt] and MIN for [TT]-name[tt]. The bonded parameters are measured",
+         "from the structure, with periodic boundary conditions taken into account when",
+-        "[TT]-pbc[tt] is set.[PAR]",
++        "[TT]-pbc[tt] is set. With [TT]-dM[tt] and [TT]-dH[tt] the printed bond length",
++        "can be set for all bonds or for bonds to hydrogen only, and with [TT]-aH[tt] the",
++        "angles involving hydrogen are printed with a fixed value. Any of these, as",
++        "well as [TT]-kb[tt], also adds the bond length and force constant columns to",
++        "[TT][ bonds ][tt].[PAR]",
+         "Hydrogen atoms (for [TT]-ktH[tt]) are recognized from the atomic mass given in the",
+         "[TT]atomname2type.n2t[tt] file (below 2.5 u), otherwise from the element column of a",
+         "[REF].pdb[ref] file, and as a last resort from the atom name starting with an H.[PAR]",
+@@ -741,6 +777,7 @@ int gmx_x2top(int argc, char* argv[])
+                        { efRTP, "-r", "out", ffOPTWR } };
+ #define NFILE asize(fnm)
+     real              kb = 4e5, kt = 400, ktHydrogen = -1, kp = 5;
++    real              bondLengthOverride = -1, hydrogenBondDistance = 0, hydrogenAngleDegrees = 0;
+     PreprocessResidue rtp_header_settings;
+     bool              bRemoveDihedralIfWithImproper = FALSE;
+     bool              bGenerateHH14Interactions     = TRUE;
+@@ -799,6 +836,23 @@ int gmx_x2top(int argc, char* argv[])
+                        { &ktHydrogen },
+                        "Angle force constant for angles involving hydrogen atoms (kJ/mol/rad^2). "
+                                     "Negative means use [TT]-kt[tt] for all angles" },
++        { "-dM",
++                       FALSE,
++                       etREAL,
++                       { &bondLengthOverride },
++                       "MINFF format only: print this bond length (nm) for all bonds instead of the "
++                                    "default" },
++        { "-dH",
++                       FALSE,
++                       etREAL,
++                       { &hydrogenBondDistance },
++                       "MINFF format only: print this bond length (nm) for bonds involving hydrogen" },
++        { "-aH",
++                       FALSE,
++                       etREAL,
++                       { &hydrogenAngleDegrees },
++                       "MINFF format only: print this angle (degrees) for angles involving hydrogen "
++                                    "instead of the measured one" },
+         { "-kp", FALSE, etREAL, { &kp }, "Dihedral angle force constant (kJ/mol/rad^2)" }
+     };
+ 
+@@ -840,6 +894,30 @@ int gmx_x2top(int argc, char* argv[])
+     bMinff = (std::strcmp(forcefield, "min") == 0);
+ 
+     const bool bKbSet = opt2parg_bSet("-kb", asize(pa), pa);
++
++    std::optional<real> hydrogenBondDistanceOpt;
++    std::optional<real> bondLengthOverrideOpt;
++    std::optional<real> hydrogenAngleOpt;
++    if (opt2parg_bSet("-dH", asize(pa), pa))
++    {
++        if (hydrogenBondDistance <= 0)
++        {
++            gmx_fatal(FARGS, "-dH requires a positive bond length in nm.");
++        }
++        hydrogenBondDistanceOpt = hydrogenBondDistance;
++    }
++    if (opt2parg_bSet("-dM", asize(pa), pa) && bondLengthOverride > 0)
++    {
++        bondLengthOverrideOpt = bondLengthOverride;
++    }
++    if (opt2parg_bSet("-aH", asize(pa), pa))
++    {
++        if (hydrogenAngleDegrees <= 0)
++        {
++            gmx_fatal(FARGS, "-aH requires a positive angle in degrees.");
++        }
++        hydrogenAngleOpt = hydrogenAngleDegrees;
++    }
+     if (bMinff)
+     {
+         if (!opt2parg_bSet("-nexcl", asize(pa), pa))
+@@ -971,6 +1049,8 @@ int gmx_x2top(int argc, char* argv[])
+ 
+         if (bMinff)
+         {
++            const bool bExplicitBondConstant = bKbSet || hydrogenBondDistanceOpt.has_value()
++                                               || bondLengthOverrideOpt.has_value();
+             writeMinffTopology(fp,
+                                mymol.name.c_str(),
+                                rtp_header_settings.nrexcl,
+@@ -983,7 +1063,10 @@ int gmx_x2top(int argc, char* argv[])
+                                pbcType,
+                                box,
+                                kb,
+-                               bKbSet);
++                               bExplicitBondConstant,
++                               hydrogenBondDistanceOpt,
++                               bondLengthOverrideOpt,
++                               hydrogenAngleOpt);
+         }
+         else
+         {

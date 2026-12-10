@@ -1,0 +1,23 @@
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install system dependencies needed for rdkit/openmm
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libxrender1 \
+    libxext6 \
+    libxinerama1 \
+    libxrandr2 \
+    libxcursor1 \
+    libfontconfig1 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY workers/openff_worker/requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY workers/openff_worker/worker.py .
+
+EXPOSE 8001
+
+CMD ["uvicorn", "worker:app", "--host", "0.0.0.0", "--port", "8001"]

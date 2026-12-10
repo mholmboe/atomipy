@@ -1,0 +1,399 @@
+diff --git a/atomipy/__init__.py b/atomipy/__init__.py
+index 7ecc996..9477394 100644
+--- a/atomipy/__init__.py
++++ b/atomipy/__init__.py
+@@ -37,9 +37,10 @@ import_poscar = import_conf.poscar
+ import_traj = import_conf.import_traj
+ import_auto = import_conf.auto
+ 
+-# Optional .xtc/.trr support via libxdrfile (used by import_traj; see docs/libxdrfile.md).
++# Optional .xtc/.trr support via libxdrfile (used by import_traj/write_traj; see docs/libxdrfile.md).
+ from . import xdrfile
+ have_xdrfile = xdrfile.have_xdrfile
++have_xdrfile_write = xdrfile.have_xdrfile_write
+ 
+ from . import write_conf
+ write_pdb = write_conf.pdb
+@@ -257,7 +258,6 @@ from .shapes import cut_sphere, cut_cylinder
+ # ===== Surface / slab builder =====
+ from .surface import make_slab
+ 
+-# ===== OpenMM Interface =====
+ # Nucleic-acid (DNA/RNA) helix builder + periodic-aware GROMACS topologies
+ from .nucleic import build_nucleic, nucleic_forms, complement as nucleic_complement
+ from .nucleic_top import write_nucleic_itp, write_nucleic_gmx
+diff --git a/atomipy/element.py b/atomipy/element.py
+index c925bb4..738a095 100644
+--- a/atomipy/element.py
++++ b/atomipy/element.py
+@@ -1,13 +1,13 @@
+ # Two-letter chemical element symbols (lowercased). Used to catch genuine elements like
+-# Hf/Hg/He/Kr/Os *before* the single-letter fallbacks below would collapse them to H/K/O.
++# Hf/Hg/Kr/Os *before* the single-letter fallbacks below would collapse them to H/K/O.
+ # Deliberately EXCLUDES force-field type codes that equal a symbol but mean something else:
+-#   'ho' = CLAYFF/MINFF hydroxyl hydrogen  (must stay H, not Holmium)
++#   'ho', 'he' = CLAYFF/MINFF hydroxyl hydrogens (must be H, not Holmium or Helium)
+ #   'at' = tetrahedral-aluminium code      (must not become Astatine)
+ #   'sc' = already mapped to a Si variant above
+ # Matching is on the FULL token (exact equality), so multi-char FF names ('ob', 'oh',
+ # 'st', 'ao', 'nap'...) are unaffected and fall through to the prefix rules.
+ _TWO_LETTER_ELEMENTS = frozenset({
+-    'he', 'li', 'be', 'ne', 'na', 'mg', 'al', 'si', 'cl', 'ar', 'ca', 'ti', 'cr', 'mn',
++    'li', 'be', 'ne', 'na', 'mg', 'al', 'si', 'cl', 'ar', 'ca', 'ti', 'cr', 'mn',
+     'fe', 'co', 'ni', 'cu', 'zn', 'ga', 'ge', 'as', 'se', 'br', 'kr', 'rb', 'sr', 'zr',
+     'nb', 'mo', 'tc', 'ru', 'rh', 'pd', 'ag', 'cd', 'in', 'sn', 'sb', 'te', 'xe', 'cs',
+     'ba', 'la', 'ce', 'pr', 'nd', 'pm', 'sm', 'eu', 'gd', 'tb', 'dy', 'er', 'tm', 'yb',
+@@ -112,6 +112,8 @@ def element(atoms):
+             atom['element'] = 'Ow'
+         elif atomtype_lower.startswith('hw'):
+             atom['element'] = 'Hw'
++        elif atomtype_lower.startswith('nc'):
++            atom['element'] = 'N'
+         elif atomtype_lower.startswith('wat'):
+             # Water-oxygen site label (e.g. AMCSD ice CIFs label O positions 'Wat1').
+             atom['element'] = 'O'
+diff --git a/atomipy/write_conf.py b/atomipy/write_conf.py
+index dbc3610..3fc6f87 100644
+--- a/atomipy/write_conf.py
++++ b/atomipy/write_conf.py
+@@ -49,18 +49,27 @@ def _infer_element(atom):
+     return 'X'
+ 
+ 
+-def pdb(atoms, Box, file_path, write_conect=False, write_element=True, reindex_residues=False):
++def pdb(atoms, Box, file_path, write_conect=False, write_element=True, reindex_residues=False,
++        model=None, write_header=True, write_end=True):
+     """Write atoms and Cell dimensions to a PDB file.
+ 
+     Args:
+        atoms: list of atom dictionaries.
+-       Box: a 1x6 or 1x9 list representing Cell dimensions (in Angstroms), either as 
+-            a Cell variable having Cell parameters array [a, b, c, alpha, beta, gamma], or as 
++       Box: a 1x6 or 1x9 list representing Cell dimensions (in Angstroms), either as
++            a Cell variable having Cell parameters array [a, b, c, alpha, beta, gamma], or as
+             a Box_dim variable having Box dimensions [lx, ly, lz, 0, 0, xy, 0, xz, yz] for triclinic cells.
+            Note that for orthogonal boxes Cell = Box_dim.
+        file_path: output filepath.
+        write_conect: bool, optional. If True, write CONECT records from 'bonds' or 'neigh' fields (default: False).
+        write_element: bool, optional. If True, write element symbols and formal charges (cols 77-80) (default: True).
++       model: int or None, optional. MODEL serial number to write (default None -> 1). Used by
++            ``write_traj`` to emit one MODEL per trajectory frame.
++       write_header: bool, optional. If True (default) write the leading REMARK/SCALE/molid-REMARK
++            lines. ``write_traj`` sets this False for every frame after the first so the headers
++            appear once. The CRYST1 record is always written (when a box is given) so each frame
++            carries its own cell on re-import.
++       write_end: bool, optional. If True (default) write the trailing ``END`` record. ``write_traj``
++            sets this False per frame and writes a single ``END`` after the last frame.
+ 
+     Examples
+     --------
+@@ -75,38 +84,42 @@ def pdb(atoms, Box, file_path, write_conect=False, write_element=True, reindex_r
+     _, Cell = normalize_box(Box)
+     
+     with _smart_open(file_path, 'w') as f:
+-        # Add REMARK lines
+-        f.write(f"REMARK    {provenance_string()}\n")
+-        f.write("REMARK    THIS IS A SIMULATION BOX\n")
+-        
++        # Add REMARK lines (header, written once per file)
++        if write_header:
++            f.write(f"REMARK    {provenance_string()}\n")
++            f.write("REMARK    THIS IS A SIMULATION BOX\n")
++
+         if Cell is not None:
+-            # Write CRYST1 record; formatted width according to PDB spec
++            # Write CRYST1 record; formatted width according to PDB spec. Always written
++            # (even for trajectory frames) so each MODEL carries its own cell on re-import.
+             a, b, c, alpha, beta, gamma = Cell
+             f.write(f"CRYST1{a:9.3f}{b:9.3f}{c:9.3f}{alpha:7.2f}{beta:7.2f}{gamma:7.2f} P 1           1\n")
+-            
+-            # Write SCALE1, SCALE2, SCALE3 records (orthogonal-to-fractional coordinates transformation)
+-            import numpy as np
+-            alpha_rad, beta_rad, gamma_rad = np.radians([alpha, beta, gamma])
+-            ca, cb, cg = np.cos([alpha_rad, beta_rad, gamma_rad])
+-            sg = np.sin(gamma_rad)
+-            v = np.sqrt(1 - ca**2 - cb**2 - cg**2 + 2*ca*cb*cg)
+-            
+-            s11, s12, s13 = 1/a, -cg / (a*sg), (ca*cg - cb) / (a*v*sg)
+-            s21, s22, s23 = 0.0, 1 / (b*sg), (cb*cg - ca) / (b*v*sg)
+-            s31, s32, s33 = 0.0, 0.0, sg / (c*v)
+-            
+-            f.write(f"SCALE1    {s11:10.6f}{s12:10.6f}{s13:10.6f}     {0.0:10.5f}\n")
+-            f.write(f"SCALE2    {s21:10.6f}{s22:10.6f}{s23:10.6f}     {0.0:10.5f}\n")
+-            f.write(f"SCALE3    {s31:10.6f}{s32:10.6f}{s33:10.6f}     {0.0:10.5f}\n")
+-        
++
++            if write_header:
++                # Write SCALE1, SCALE2, SCALE3 records (orthogonal-to-fractional coordinates transformation)
++                import numpy as np
++                alpha_rad, beta_rad, gamma_rad = np.radians([alpha, beta, gamma])
++                ca, cb, cg = np.cos([alpha_rad, beta_rad, gamma_rad])
++                sg = np.sin(gamma_rad)
++                v = np.sqrt(1 - ca**2 - cb**2 - cg**2 + 2*ca*cb*cg)
++
++                s11, s12, s13 = 1/a, -cg / (a*sg), (ca*cg - cb) / (a*v*sg)
++                s21, s22, s23 = 0.0, 1 / (b*sg), (cb*cg - ca) / (b*v*sg)
++                s31, s32, s33 = 0.0, 0.0, sg / (c*v)
++
++                f.write(f"SCALE1    {s11:10.6f}{s12:10.6f}{s13:10.6f}     {0.0:10.5f}\n")
++                f.write(f"SCALE2    {s21:10.6f}{s22:10.6f}{s23:10.6f}     {0.0:10.5f}\n")
++                f.write(f"SCALE3    {s31:10.6f}{s32:10.6f}{s33:10.6f}     {0.0:10.5f}\n")
++
+         # Preserve the true molecule id across a PDB round-trip. PDB has no molid column,
+         # and the OpenMM-safe per-atom residue reindexing (below) would otherwise turn molid
+         # per-atom on re-import. We stash the real molid in the segID field (cols 73-76) and
+         # flag it with this REMARK so import_pdb can restore molid regardless of res_seq.
+-        f.write("REMARK   ATOMIPY molid stored in segID (cols 73-76)\n")
++        if write_header:
++            f.write("REMARK   ATOMIPY molid stored in segID (cols 73-76)\n")
+ 
+         # Add MODEL record
+-        f.write("MODEL        1\n")
++        f.write(f"MODEL     {int(model) if model is not None else 1:4d}\n")
+ 
+         # By DEFAULT the residue-number column mirrors molid (like the .gro writer), so an
+         # exported mineral shows one residue == one molecule. Opt in with
+@@ -297,8 +310,9 @@ def pdb(atoms, Box, file_path, write_conect=False, write_element=True, reindex_r
+                         line += f"{t:>5}"
+                     line += "\n"
+                     f.write(line)
+-        
+-        f.write("END\n")
++
++        if write_end:
++            f.write("END\n")
+ 
+ 
+ def gro(atoms, Box, file_path):
+@@ -902,42 +916,71 @@ def sdf(atoms, file_path):
+ 
+ def write_traj(frames, file_path):
+     """Write multiple frames to a trajectory file.
+-    
+-    Args:
+-       frames: list of (atoms, Box) tuples.
+-       file_path: output filepath.
++
++    Parameters
++    ----------
++    frames : list of (atoms, Box)
++        One tuple per frame. ``atoms`` is a list of atom dicts with Cartesian
++        ``x``/``y``/``z`` in Ångström; ``Box`` is any atomipy box form (1x3,
++        a 1x6 cell ``[a,b,c,alpha,beta,gamma]``, a 1x6/1x9 box-dim, or ``None``).
++    file_path : str
++        Output path. The format is taken from the extension:
++
++        ====== ================================================================
++        .pdb   Multi-model PDB (headers once, then CRYST1 + MODEL/ENDMDL per
++               frame, one trailing END). Round-trips through :func:`import_traj`.
++        .gro   Concatenated GRO frames.
++        .xyz   Concatenated XYZ frames.
++        .xtc   GROMACS compressed trajectory. Requires ``libxdrfile`` built with
++               write support (see :func:`atomipy.have_xdrfile`); coordinates and
++               box are converted Å -> nm.
++        .trr   GROMACS full-precision trajectory (coordinates + box only).
++               Requires ``libxdrfile`` with write support.
++        ====== ================================================================
++
++    Raises
++    ------
++    ValueError
++        If ``file_path`` has an unsupported extension.
++    RuntimeError
++        For ``.xtc``/``.trr`` when a write-capable ``libxdrfile`` is unavailable.
+     """
+     ext = os.path.splitext(file_path)[1].lower()
+-    
+-    # We clear the file first
+-    with open(file_path, 'w') as f:
+-        pass
+-        
+-    for i, (atoms, box) in enumerate(frames, start=1):
+-        if ext == '.pdb':
+-            # Append in MODEL/ENDMDL format
+-            with open(file_path, 'a') as f:
+-                f.write(f"MODEL     {i:4d}\n")
+-            pdb(atoms, box, file_path) # wait, pdb() writes its own headers. 
+-            # I should probably refactor pdb/gro/xyz to support append or handle it here.
+-            # For simplicity, let's just use the existing writers and strip headers if needed,
+-            # or better, just implement a simple traj writer loop.
+-            pass
+-        elif ext == '.gro':
+-            gro(atoms, box, file_path) # wait, gro() usually overwrites.
+-            pass
+-            
+-    # Actually, the existing writers overwrite. I need to handle the file handle.
+-    # Refactoring pdb, gro, xyz to take a file handle instead of just path.
+-    # Actually _smart_open already handles file-like objects!
+-    
++
++    # --- Binary GROMACS trajectories via libxdrfile -------------------------
++    if ext in ('.xtc', '.trr'):
++        from . import xdrfile as _xdr
++        if not _xdr.have_xdrfile_write():
++            raise RuntimeError(
++                f"writing '{ext}' needs libxdrfile with write support, which was "
++                "not found. Install/build libxdrfile (see docs/libxdrfile.md), or "
++                "write a text trajectory (.pdb/.gro/.xyz) instead."
++            )
++        if ext == '.xtc':
++            _xdr.write_xtc_frames(file_path, frames)
++        else:
++            _xdr.write_trr_frames(file_path, frames)
++        return
++
++    # --- Text trajectories --------------------------------------------------
++    if ext not in ('.pdb', '.gro', '.xyz'):
++        raise ValueError(
++            f"write_traj: unsupported extension '{ext}'. "
++            "Use .pdb, .gro, .xyz, .xtc or .trr."
++        )
++
+     with open(file_path, 'w') as f_out:
++        if ext == '.pdb':
++            f_out.write(f"REMARK    {provenance_string()}\n")
++            f_out.write(f"REMARK    MULTI-FRAME TRAJECTORY ({len(frames)} models)\n")
+         for i, (atoms, box) in enumerate(frames, start=1):
+             if ext == '.pdb':
+-                f_out.write(f"MODEL     {i:4d}\n")
+-                pdb(atoms, box, f_out)
+-                f_out.write("ENDMDL\n")
++                # Headers once (first frame only); CRYST1 + MODEL/ENDMDL per frame;
++                # single END written after the loop.
++                pdb(atoms, box, f_out, model=i, write_header=False, write_end=False)
+             elif ext == '.gro':
+                 gro(atoms, box, f_out)
+             elif ext == '.xyz':
+                 xyz(atoms, box, f_out)
++        if ext == '.pdb':
++            f_out.write("END\n")
+diff --git a/atomipy/xdrfile.py b/atomipy/xdrfile.py
+index 236b288..92fc473 100644
+--- a/atomipy/xdrfile.py
++++ b/atomipy/xdrfile.py
+@@ -102,6 +102,39 @@ def have_xdrfile():
+     return load_libxdrfile() is not None
+ 
+ 
++_WRITE = None  # None = not probed; True/False = write symbols present or not
++
++
++def _configure_write(lib):
++    """Declare argtypes for the write_xtc/write_trr entry points, lazily.
++
++    These symbols are absent from read-only libxdrfile builds, so they are probed
++    separately from :func:`_configure` -- a missing writer must not make the whole
++    library (and hence reading) unavailable.
++    """
++    global _WRITE
++    if _WRITE is not None:
++        return _WRITE
++    try:
++        lib.write_xtc.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
++                                  ctypes.c_float, _matrix, _c_float_p, ctypes.c_float]
++        lib.write_xtc.restype = ctypes.c_int
++        lib.write_trr.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
++                                  ctypes.c_float, ctypes.c_float, _matrix,
++                                  _c_float_p, _c_float_p, _c_float_p]
++        lib.write_trr.restype = ctypes.c_int
++        _WRITE = True
++    except AttributeError:
++        _WRITE = False
++    return _WRITE
++
++
++def have_xdrfile_write():
++    """True if ``libxdrfile`` is available *and* exposes write_xtc/write_trr."""
++    lib = load_libxdrfile()
++    return bool(lib is not None and _configure_write(lib))
++
++
+ def _box_to_list(box):
+     """Convert a libxdrfile ``matrix`` (nm) to an atomipy Box list (Å).
+ 
+@@ -197,3 +230,85 @@ def read_trr_frames(path, stride=1, start=0, stop=None):
+                 break
+     finally:
+         lib.xdrfile_close(xd)
++
++
++def _box_to_matrix(box):
++    """atomipy Box (Å, any accepted form) -> libxdrfile ``matrix`` (nm).
++
++    Builds the GROMACS lower-triangular box (row *i* = cell vector *i*, with
++    ``a`` along x and ``b`` in the xy-plane), matching atomipy's Cartesian frame.
++    """
++    from .cell_utils import normalize_box
++    from .transform import get_cell_vectors
++    if box is None:
++        raise ValueError("write_xtc/write_trr: a box is required for every frame")
++    _, cell = normalize_box(box)
++    if cell is None:
++        raise ValueError("write_xtc/write_trr: frame box could not be interpreted")
++    vecs = np.asarray(get_cell_vectors(cell), dtype=float) / 10.0  # Å -> nm; rows = a,b,c
++    m = _matrix()
++    for i in range(3):
++        for j in range(3):
++            m[i][j] = float(vecs[i][j])
++    return m
++
++
++def _atoms_to_coords_nm(atoms):
++    """(n,3) C-contiguous float32 array of atom x/y/z in nm (atoms carry Å)."""
++    x = np.empty((len(atoms), 3), dtype=np.float32)
++    for i, a in enumerate(atoms):
++        x[i, 0] = a.get('x', 0.0)
++        x[i, 1] = a.get('y', 0.0)
++        x[i, 2] = a.get('z', 0.0)
++    x *= np.float32(0.1)   # Å -> nm
++    return np.ascontiguousarray(x, dtype=np.float32)
++
++
++def write_xtc_frames(path, frames, prec=1000.0, dt=1.0):
++    """Write ``frames`` (list of ``(atoms, Box)``) to an .xtc file.
++
++    Coordinates and box are converted Å -> nm. ``prec`` is the xtc compression
++    precision (GROMACS default 1000 -> 0.001 nm); ``dt`` is the time step (ps)
++    written to successive frames. Requires a write-capable ``libxdrfile``.
++    """
++    lib = load_libxdrfile()
++    if lib is None or not _configure_write(lib):
++        raise RuntimeError("libxdrfile with write support is not available")
++    xd = lib.xdrfile_open(path.encode(), b"w")
++    if not xd:
++        raise RuntimeError(f"could not open {path} for writing")
++    try:
++        for i, (atoms, box) in enumerate(frames):
++            coords = _atoms_to_coords_nm(atoms)
++            m = _box_to_matrix(box)
++            rc = lib.write_xtc(xd, coords.shape[0], int(i), float(i) * float(dt),
++                               m, coords.ctypes.data_as(_c_float_p), float(prec))
++            if rc != _EXDR_OK:
++                raise RuntimeError(f"write_xtc failed at frame {i} (rc={rc})")
++    finally:
++        lib.xdrfile_close(xd)
++
++
++def write_trr_frames(path, frames, dt=1.0):
++    """Write ``frames`` (list of ``(atoms, Box)``) to a .trr file.
++
++    Full-precision coordinates + box only (velocities and forces are not
++    written). Coordinates and box are converted Å -> nm; ``dt`` is the time step
++    (ps). Requires a write-capable ``libxdrfile``.
++    """
++    lib = load_libxdrfile()
++    if lib is None or not _configure_write(lib):
++        raise RuntimeError("libxdrfile with write support is not available")
++    xd = lib.xdrfile_open(path.encode(), b"w")
++    if not xd:
++        raise RuntimeError(f"could not open {path} for writing")
++    try:
++        for i, (atoms, box) in enumerate(frames):
++            coords = _atoms_to_coords_nm(atoms)
++            m = _box_to_matrix(box)
++            rc = lib.write_trr(xd, coords.shape[0], int(i), float(i) * float(dt),
++                               0.0, m, coords.ctypes.data_as(_c_float_p), None, None)
++            if rc != _EXDR_OK:
++                raise RuntimeError(f"write_trr failed at frame {i} (rc={rc})")
++    finally:
++        lib.xdrfile_close(xd)

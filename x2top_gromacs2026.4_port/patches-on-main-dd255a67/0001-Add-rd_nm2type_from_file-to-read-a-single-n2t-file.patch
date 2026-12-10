@@ -1,0 +1,47 @@
+From f0a39a61077538b3b8caa401e20130cafecd5f5a Mon Sep 17 00:00:00 2001
+From: Michael Holmboe <michael.holmboe@umu.se>
+Date: Thu, 8 Oct 2026 20:17:43 +0200
+Subject: [PATCH] Add rd_nm2type_from_file() to read a single n2t file
+
+rd_nm2type() reads every .n2t file found in a force-field directory.
+Add a variant that reads exactly one user-specified file, so that
+tools can be pointed at a name-to-type table that lives outside the
+force-field library. No behavior change for existing callers.
+---
+ src/gromacs/gmxpreprocess/nm2type.cpp | 8 ++++++++
+ src/gromacs/gmxpreprocess/nm2type.h   | 3 +++
+ 2 files changed, 11 insertions(+)
+
+diff --git a/src/gromacs/gmxpreprocess/nm2type.cpp b/src/gromacs/gmxpreprocess/nm2type.cpp
+index fd503a0bb1..1bd5b31a51 100644
+--- a/src/gromacs/gmxpreprocess/nm2type.cpp
++++ b/src/gromacs/gmxpreprocess/nm2type.cpp
+@@ -148,6 +148,14 @@ t_nm2type* rd_nm2type(const ExtendableForceField& forceField, int* nnm)
+     return nm;
+ }
+ 
++t_nm2type* rd_nm2type_from_file(const std::filesystem::path& filename, int* nnm)
++{
++    *nnm          = 0;
++    t_nm2type* nm = nullptr;
++    rd_nm2type_file(filename, nnm, &nm);
++    return nm;
++}
++
+ void dump_nm2type(FILE* fp, int nnm, t_nm2type nm2t[])
+ {
+     int i, j;
+diff --git a/src/gromacs/gmxpreprocess/nm2type.h b/src/gromacs/gmxpreprocess/nm2type.h
+index 9644561012..d79992a72c 100644
+--- a/src/gromacs/gmxpreprocess/nm2type.h
++++ b/src/gromacs/gmxpreprocess/nm2type.h
+@@ -63,6 +63,9 @@ t_nm2type* rd_nm2type(const ExtendableForceField& forceField, int* nnm);
+  * forceField is the set of force field directories to search.
+  */
+ 
++t_nm2type* rd_nm2type_from_file(const std::filesystem::path& filename, int* nnm);
++/* Read the name 2 type database from a single, user-specified .n2t file. */
++
+ void dump_nm2type(FILE* fp, int nnm, t_nm2type nm2t[]);
+ /* Dump the database for debugging. Can be reread by the program */
+ 

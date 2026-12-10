@@ -1,0 +1,19 @@
+version: '3.8'
+
+services:
+  openff-worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.openff
+    ports:
+      - "8001:8001"
+    environment:
+      - OPENFF_GROMACS_READER_STABLE=0
+    volumes:
+      - openff_cache:/tmp/openff_cache
+
+  # Note: The atomipy frontend/backend will be added here
+  # in a future iteration when containerized.
+
+volumes:
+  openff_cache:
