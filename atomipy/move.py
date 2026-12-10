@@ -143,6 +143,70 @@ def rotate(atoms, Box=None, angles='random'):
     return atoms_copy
 
 
+def rotate_system(atoms, Box, angles, pivot='box_center'):
+    """
+    Rigidly rotate the WHOLE system — atoms AND the simulation box together —
+    and return the reoriented atoms with the NEW box dimensions.
+
+    Unlike :func:`rotate` (which spins only the contents about their centre of
+    mass and leaves the box untouched), this rotates the box edges as well, so
+    the returned box reflects the new orientation: a 90/180 deg turn permutes
+    the relevant cell lengths exactly, while a general angle yields the
+    axis-aligned box that encloses the rotated cell. Use it to reorient a
+    system (e.g. a DNA helix in its box) so its box can be matched / stacked
+    against another box (e.g. a mineral surface) that has its own orientation.
+
+    Parameters
+    ----------
+    atoms : list of dict
+        Atom dicts with 'x', 'y', 'z'.
+    Box : list
+        Box as Box_dim (len 3/6/9) or Cell (len 3/6); see Box_dim2Cell.
+    angles : list of float
+        [rx, ry, rz] in degrees, applied in z-y-x order (matching :func:`rotate`).
+    pivot : str
+        Only 'box_center' is supported. The result is shifted so the new box
+        starts at the origin, so the pivot does not affect the final layout.
+
+    Returns
+    -------
+    (atoms, box_dim) : (list of dict, list of float)
+        Deep-copied atoms with rotated coordinates (translated so the new box
+        starts at the origin) and the new orthogonal Box_dim.
+    """
+    from .cell_utils import Box_dim2Cell, Cell2Box_dim
+    from .transform import get_cell_vectors
+
+    atoms_out = copy.deepcopy(atoms)
+    rx, ry, rz = [np.radians(a) for a in angles]
+    Rx = np.array([[1, 0, 0], [0, np.cos(rx), -np.sin(rx)], [0, np.sin(rx), np.cos(rx)]])
+    Ry = np.array([[np.cos(ry), 0, np.sin(ry)], [0, 1, 0], [-np.sin(ry), 0, np.cos(ry)]])
+    Rz = np.array([[np.cos(rz), -np.sin(rz), 0], [np.sin(rz), np.cos(rz), 0], [0, 0, 1]])
+    R = Rz @ Ry @ Rx                                  # z-y-x order, matching rotate()
+
+    V = np.asarray(get_cell_vectors(Box_dim2Cell(Box)), dtype=float)   # rows a, b, c
+    a, b, c = V[0], V[1], V[2]
+    centre = 0.5 * (a + b + c)
+
+    # Rotate the 8 box corners about the box centre, then take the axis-aligned
+    # bounding box of the result: that is the reoriented cell.
+    corners = np.array([i * a + j * b + k * c
+                        for i in (0, 1) for j in (0, 1) for k in (0, 1)], dtype=float)
+    rot_corners = (R @ (corners - centre).T).T + centre
+    mn = rot_corners.min(axis=0)
+    mx = rot_corners.max(axis=0)
+    L = mx - mn                                       # new orthogonal box lengths
+
+    # Rotate atoms about the same centre and shift so the new box starts at origin.
+    for atom in atoms_out:
+        p = np.array([atom['x'], atom['y'], atom['z']], dtype=float)
+        q = R @ (p - centre) + centre - mn
+        atom['x'], atom['y'], atom['z'] = float(q[0]), float(q[1]), float(q[2])
+
+    box_dim = Cell2Box_dim([float(L[0]), float(L[1]), float(L[2]), 90.0, 90.0, 90.0])
+    return atoms_out, box_dim
+
+
 def place(atoms, position):
     """
     Place atoms at a specified position by moving their center of mass.

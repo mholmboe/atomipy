@@ -145,6 +145,7 @@ reduce_supercell = replicate.reduce_supercell
 from . import move
 translate = move.translate
 rotate = move.rotate
+rotate_system = move.rotate_system
 place = move.place
 center = move.center
 bend = move.bend
@@ -257,7 +258,6 @@ from .shapes import cut_sphere, cut_cylinder
 # ===== Surface / slab builder =====
 from .surface import make_slab
 
-# ===== OpenMM Interface =====
 # Nucleic-acid (DNA/RNA) helix builder + periodic-aware GROMACS topologies
 from .nucleic import build_nucleic, nucleic_forms, complement as nucleic_complement
 from .nucleic_top import write_nucleic_itp, write_nucleic_gmx
@@ -287,7 +287,7 @@ __all__ = [
     'cartesian_to_fractional', 'fractional_to_cartesian', 'wrap', 'wrap_coordinates',
     'triclinic_to_orthogonal', 'orthogonal_to_triclinic', 'get_orthogonal_box', 'get_cell_vectors',
     'direct_cartesian_to_fractional', 'direct_fractional_to_cartesian',
-    'replicate_system', 'translate', 'rotate', 'place', 'center', 'update', 'scale', 'bend',
+    'replicate_system', 'translate', 'rotate', 'rotate_system', 'place', 'center', 'update', 'scale', 'bend',
     'substitute', 'molecule', 'merge', 'slice', 'fit_box', 'remove', 'delete_sites', 'fuse_atoms', 'solvate', 'ionize', 'ionize_into_solvent', 'insert',
     'add_H_atom', 'adjust_H_atom', 'adjust_Hw_atom', 'reorder', 'condense', 'create_grid', 'join_and_reorder', 'split_slabs_by_molid',
     'save_node_state', 'load_node_state',
