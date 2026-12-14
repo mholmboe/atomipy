@@ -6,9 +6,12 @@ def mass():
     dict
         Dictionary mapping element symbols to their atomic masses in amu.
     """
-    # Values are IUPAC/CIAAW 2021 abridged standard atomic weights (5 sig. figs).
+    # Values follow IUPAC/CIAAW 2021 and are kept identical to the MATLAB atom
+    # toolbox (atomic_mass.m / mass_atom.m) so both packages give the same masses.
     # For the 14 elements with a standard-weight interval (H, Li, B, C, N, O, Mg,
     # Si, S, Cl, Ar, Br, Tl, Pb) the single IUPAC conventional atomic weight is used.
+    # Other elements carry the standard atomic weight, many to more digits than the
+    # 5-sig-fig abridged table (e.g. Na 22.9897, K 39.0983).
     # Radioactive elements with no standard atomic weight (Tc, Po, At, Rn, Fr, Ra)
     # keep the mass of a common/long-lived isotope.
     masses = {
@@ -16,9 +19,9 @@ def mass():
         'H': 1.008,
         'Hw': 1.008,
         'Li': 6.94,
-        'Na': 22.990,
-        'K': 39.098,
-        'Rb': 85.468,
+        'Na': 22.9897,
+        'K': 39.0983,
+        'Rb': 85.4678,
         'Cs': 132.91,
         'Fr': 223.0197,
 
@@ -31,50 +34,50 @@ def mass():
         'Ra': 226.0254,
 
         # Transition metals
-        'Sc': 44.956,
+        'Sc': 44.9559,
         'Ti': 47.867,
-        'V': 50.942,
-        'Cr': 51.996,
+        'V': 50.9415,
+        'Cr': 51.9961,
         'Mn': 54.938,
         'Fe': 55.845,
-        'Co': 58.933,
-        'Ni': 58.693,
+        'Co': 58.9332,
+        'Ni': 58.6934,
         'Cu': 63.546,
         'Zn': 65.38,
-        'Y': 88.906,
+        'Y': 88.9059,
         'Zr': 91.224,
-        'Nb': 92.906,
+        'Nb': 92.9064,
         'Mo': 95.95,
         'Tc': 98.0,
         'Ru': 101.07,
-        'Rh': 102.91,
+        'Rh': 102.9055,
         'Pd': 106.42,
-        'Ag': 107.87,
+        'Ag': 107.8682,
         'Cd': 112.41,
         'Hf': 178.49,
-        'Ta': 180.95,
+        'Ta': 180.9479,
         'W': 183.84,
-        'Re': 186.21,
+        'Re': 186.207,
         'Os': 190.23,
-        'Ir': 192.22,
-        'Pt': 195.08,
-        'Au': 196.97,
+        'Ir': 192.217,
+        'Pt': 195.078,
+        'Au': 196.9665,
         'Hg': 200.59,
 
         # Post-transition metals
         'Al': 26.982,
         'Ga': 69.723,
-        'In': 114.82,
+        'In': 114.818,
         'Sn': 118.71,
         'Tl': 204.38,
         'Pb': 207.2,
-        'Bi': 208.98,
+        'Bi': 208.9804,
 
         # Metalloids
         'B': 10.81,
         'Si': 28.085,
         'Ge': 72.630,
-        'As': 74.922,
+        'As': 74.9216,
         'Sb': 121.76,
         'Te': 127.60,
         'Po': 209.0,
@@ -84,21 +87,21 @@ def mass():
         'N': 14.007,
         'O': 15.999,
         'Ow': 15.999,
-        'F': 18.998,
-        'P': 30.974,
+        'F': 18.9984,
+        'P': 30.9738,
         'S': 32.06,
         'Cl': 35.45,
         'Se': 78.971,
         'Br': 79.904,
-        'I': 126.90,
+        'I': 126.9045,
         'At': 210.0,
 
         # Noble gases
         'He': 4.0026,
-        'Ne': 20.180,
+        'Ne': 20.1797,
         'Ar': 39.95,
         'Kr': 83.798,
-        'Xe': 131.29,
+        'Xe': 131.293,
         'Rn': 222.0
     }
     return masses
