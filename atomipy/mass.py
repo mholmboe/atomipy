@@ -11,7 +11,7 @@ def mass():
     # For the 14 elements with a standard-weight interval (H, Li, B, C, N, O, Mg,
     # Si, S, Cl, Ar, Br, Tl, Pb) the single IUPAC conventional atomic weight is used.
     # Other elements carry the standard atomic weight, many to more digits than the
-    # 5-sig-fig abridged table (e.g. Na 22.9897, K 39.0983).
+    # 5-sig-fig abridged table (e.g. Na 22.9898, K 39.0983).
     # Radioactive elements with no standard atomic weight (Tc, Po, At, Rn, Fr, Ra)
     # keep the mass of a common/long-lived isotope.
     # Invariant: every entry has at most 4 decimals (enforced by tests/test_mass.py),
@@ -21,7 +21,7 @@ def mass():
         'H': 1.008,
         'Hw': 1.008,
         'Li': 6.94,
-        'Na': 22.9897,
+        'Na': 22.9898,
         'K': 39.0983,
         'Rb': 85.4678,
         'Cs': 132.91,
@@ -62,8 +62,8 @@ def mass():
         'Re': 186.207,
         'Os': 190.23,
         'Ir': 192.217,
-        'Pt': 195.078,
-        'Au': 196.9665,
+        'Pt': 195.084,
+        'Au': 196.9666,
         'Hg': 200.59,
 
         # Post-transition metals
