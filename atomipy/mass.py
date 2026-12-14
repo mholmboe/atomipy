@@ -14,6 +14,8 @@ def mass():
     # 5-sig-fig abridged table (e.g. Na 22.9897, K 39.0983).
     # Radioactive elements with no standard atomic weight (Tc, Po, At, Rn, Fr, Ra)
     # keep the mass of a common/long-lived isotope.
+    # Invariant: every entry has at most 4 decimals (enforced by tests/test_mass.py),
+    # so the writers (>= 4 decimals) always print it exactly. Do not round at use.
     masses = {
         # Alkali metals
         'H': 1.008,
