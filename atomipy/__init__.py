@@ -193,6 +193,9 @@ except ImportError:
 # ===== Solvent functions =====
 from .solvent import find_H2O, solvate, spc2tip4p, tip3p2tip4p
 
+# ===== Net charge / counter-ion neutralization =====
+from .neutralize import net_charge, neutralizing_ions, ion_charge
+
 # ===== Force field functions =====
 try:
     from .forcefield import minff, clayff, write_n2t, get_structure_stats
@@ -288,7 +291,7 @@ __all__ = [
     'triclinic_to_orthogonal', 'orthogonal_to_triclinic', 'get_orthogonal_box', 'get_cell_vectors',
     'direct_cartesian_to_fractional', 'direct_fractional_to_cartesian',
     'replicate_system', 'translate', 'rotate', 'rotate_system', 'place', 'center', 'update', 'scale', 'bend',
-    'substitute', 'molecule', 'merge', 'slice', 'fit_box', 'remove', 'delete_sites', 'fuse_atoms', 'solvate', 'ionize', 'ionize_into_solvent', 'insert',
+    'substitute', 'molecule', 'merge', 'slice', 'fit_box', 'remove', 'delete_sites', 'fuse_atoms', 'solvate', 'ionize', 'ionize_into_solvent', 'net_charge', 'neutralizing_ions', 'ion_charge', 'insert',
     'add_H_atom', 'adjust_H_atom', 'adjust_Hw_atom', 'reorder', 'condense', 'create_grid', 'join_and_reorder', 'split_slabs_by_molid',
     'save_node_state', 'load_node_state',
     'is_centrosymmetric_along_z',
