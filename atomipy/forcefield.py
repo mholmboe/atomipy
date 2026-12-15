@@ -223,7 +223,9 @@ def get_structure_stats(atoms, Box=None, total_charge=None, log_file='output.log
     total_charge = float(total_charge) if total_charge is not None else 0.0
     output.append(f"Total charge: {total_charge:.6f}\n")
     
-    if abs(round(total_charge) - total_charge) > 1e-5:
+    # Warn exactly when the printed (6-decimal) total is not a whole number:
+    # 5e-7 is half a unit in the 6th decimal, far above float summation noise.
+    if abs(round(total_charge) - total_charge) > 5e-7:
         output.append("Warning: Non-integer total charge. Adjusting to nearest integer.")
         target_charge = round(total_charge)
         output.append(f"Final total charge: {sum(atom.get('charge', 0) for atom in atoms):.6f} (target was {target_charge})")
