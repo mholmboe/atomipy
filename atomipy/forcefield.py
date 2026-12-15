@@ -10,6 +10,8 @@ atoms = ap.minff(atoms, Box)  # Assign MINFF types
 atoms = ap.clayff(atoms, Box) # Assign CLAYFF types
 """
 
+import math
+
 import numpy as np
 from .bond_angle import bond_angle
 from .cell_utils import Box_dim2Cell, Cell2Box_dim, normalize_box
@@ -221,16 +223,19 @@ def get_structure_stats(atoms, Box=None, total_charge=None, log_file='output.log
         output.append("")
     
     total_charge = float(total_charge) if total_charge is not None else 0.0
-    output.append(f"Total charge: {total_charge:.6f}\n")
-    
+    output.append(f"Total charge: {total_charge:.6f}")
+
     # Warn exactly when the printed (6-decimal) total is not a whole number:
-    # 5e-7 is half a unit in the 6th decimal, far above float summation noise.
-    if abs(round(total_charge) - total_charge) > 5e-7:
-        output.append("Warning: Non-integer total charge. Adjusting to nearest integer.")
-        target_charge = round(total_charge)
-        output.append(f"Final total charge: {sum(atom.get('charge', 0) for atom in atoms):.6f} (target was {target_charge})")
-    
-    output.append("\nUnique Atom Types and Their Coordination Environment")
+    # 5e-7 is half a unit in the 6th decimal. Nothing is adjusted here; this
+    # only reports what the charges already are. Same line as atom's stats_atom.m
+    # (nearest integer rounds halves away from zero, like MATLAB's round).
+    nearest = int(math.copysign(math.floor(abs(total_charge) + 0.5), total_charge))
+    if abs(total_charge - nearest) > 5e-7:
+        output.append(f"Warning: Non-integer total charge, {total_charge - nearest:+.6f} away from {nearest}.")
+
+    output.append("")
+    output.append("")
+    output.append("Unique Atom Types and Their Coordination Environment")
     output.append("-" * 80)
     output.append(f"{'Type':<10} {'Count':<6} {'Neighbors':<20} {'Charge':>15}")
     output.append("-" * 80)
