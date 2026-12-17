@@ -20,6 +20,7 @@ setup(
             "ffparams/**/*.atp",
             "ffparams/**/*.n2t",
             "ffparams/**/*.txt",
+            "gromacs/templates/*.sh",
             # GROMACS force-field directories (e.g. amber14sb_OL24.ff for nucleic acids)
             "ffparams/**/*.rtp",
             "ffparams/**/*.r2b",

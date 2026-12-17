@@ -12,9 +12,10 @@ from .runner import (
     detect_gmx, stage_run_dir, stage_minff, run_stage, run_pipeline, run_local_gmx,
     trjconv_to_pdb, trjconv, energy_timeseries, write_freeze_ndx,
 )
+from .atom_workflow import write_atom_workflow, ion_atom_names
 
 __all__ = [
     "mdp", "build_defines", "detect_gmx", "stage_run_dir", "stage_minff",
     "run_stage", "run_pipeline", "run_local_gmx", "trjconv_to_pdb", "trjconv",
-    "energy_timeseries", "write_freeze_ndx",
+    "energy_timeseries", "write_freeze_ndx", "write_atom_workflow", "ion_atom_names",
 ]

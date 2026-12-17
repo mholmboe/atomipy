@@ -84,6 +84,12 @@ except ImportError:
 # N-way topology merger (GAFF + MINFF/CLAYFF)
 try:
     from .merge_top import merge_top, merge_top_files, write_merged_top
+    from .merge_top import short_contacts, warn_short_contacts
+except ImportError:
+    pass
+# atom-toolbox GROMACS workflow layout (job1.sh + run scripts + gmx_<ff>/)
+try:
+    from .gromacs.atom_workflow import write_atom_workflow
 except ImportError:
     pass
 
@@ -284,6 +290,7 @@ __all__ = [
     'topology', 'write_topology',
     'import_gaff_top', 'import_gro_coords',
     'merge_top', 'merge_top_files', 'write_merged_top',
+    'short_contacts', 'warn_short_contacts', 'write_atom_workflow',
     'element', 'radius', 'mass', 'set_atomic_masses', 'com',
     'dist_matrix', 'cell_list_dist_matrix', 'config', 'bond_angle', 'bond_angle_dihedral', 'find_H2O',
     'normalize_box','Box_dim2Cell', 'Cell2Box_dim',

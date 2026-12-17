@@ -411,6 +411,72 @@ def _concat_sections(sec_a: dict, sec_b: dict) -> dict:
     return merged
 
 
+# Shortest physical cation-anion distance (Å) per cation element; any other pair of
+# non-H atoms uses _SHORT_DEFAULT. A real Si-O bond is ~1.60 Å, so a 1.43 Å Si-O pair
+# is a lost box tilt or a broken periodic image, not chemistry. Elements with genuinely
+# short bonds to O (carbonate C-O 1.28, sulfate S-O 1.47, phosphate P-O 1.53, borate
+# B-O 1.36, nitrate N-O 1.25) get their own limits.
+_SHORT_DEFAULT = 1.50
+
+# CLAYFF's own O-H bond (Cygan et al., J. Phys. Chem. B 2004, 108, 1255), as in clay.ff.
+# min.ff's [ bondtypes ] carry MINFF's 0.09572 nm / 441050 in every mode, so the CLAYFF
+# writers put these on each O-H bond line instead of changing min.ff.
+CLAYFF_OH_BOND = (0.1, 463700.0)
+_SHORT_LIMITS = {'C': 1.15, 'N': 1.10, 'S': 1.35, 'P': 1.40, 'B': 1.25}
+
+
+def short_contacts(atoms: list, Bond_index, limit: Optional[float] = None) -> list:
+    """Return the bonded non-H pairs that sit unphysically close.
+
+    ``Bond_index`` rows are ``[i, j, distance_Å]`` (0-based), as returned by
+    :func:`atomipy.bond_angle.bond_angle`. Returns ``(i, j, d, type_i, type_j)``
+    tuples, shortest first. ``limit`` (Å) overrides the per-element thresholds.
+    """
+    from .element import element as _element
+    out = []
+    if Bond_index is None or len(Bond_index) == 0:
+        return out
+    _el_cache = {}
+
+    def _el(i):
+        if i not in _el_cache:
+            a = dict(atoms[i])
+            _el_cache[i] = str(_element(a).get('element') or '').strip()
+        return _el_cache[i]
+
+    for b in Bond_index:
+        if len(b) < 3:
+            continue
+        i, j, d = int(b[0]), int(b[1]), float(b[2])
+        ei, ej = _el(i), _el(j)
+        if ei.upper() == 'H' or ej.upper() == 'H':
+            continue
+        lim = limit if limit is not None else min(
+            _SHORT_LIMITS.get(ei, _SHORT_DEFAULT), _SHORT_LIMITS.get(ej, _SHORT_DEFAULT))
+        if d < lim:
+            ti = str(atoms[i].get('fftype') or atoms[i].get('type') or ei)
+            tj = str(atoms[j].get('fftype') or atoms[j].get('type') or ej)
+            out.append((i, j, d, ti, tj))
+    out.sort(key=lambda t: t[2])
+    return out
+
+
+def warn_short_contacts(atoms: list, Bond_index, limit: Optional[float] = None) -> list:
+    """Print a warning listing unphysically short bonded non-H pairs, and return them.
+
+    Typical causes are a triclinic box written as orthogonal (the tilt is lost, so
+    atoms meet the wrong periodic image) or a structure cut without periodic repair.
+    The topology is still written; this only flags the geometry.
+    """
+    bad = short_contacts(atoms, Bond_index, limit)
+    if bad:
+        shown = ', '.join(f"{ti}{i + 1}-{tj}{j + 1} {d:.3f} Å" for i, j, d, ti, tj in bad[:6])
+        more = f' (+{len(bad) - 6} more)' if len(bad) > 6 else ''
+        print(f"Warning: {len(bad)} bonded pair(s) are unphysically short: {shown}{more}. "
+              "Check the box (a lost triclinic tilt?) and periodic images before simulating.")
+    return bad
+
+
 def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
     """Dynamically construct an itp topology dict for mineral components."""
     from .bond_angle import bond_angle
@@ -427,6 +493,7 @@ def _build_mineral_itp(atoms_in: list, box: Optional[list]) -> dict:
         updated_atoms = atoms_in
         Bond_index = []
         Angle_index = []
+    warn_short_contacts(updated_atoms, Bond_index)
     # ------------------------------------------------------------------
     # Filter bonds/angles to only those with parameters in min.ff/ffbonded.itp
     # MINFF/CLAYFF is fundamentally non-bonded for the bulk framework:
@@ -1219,8 +1286,11 @@ def write_merged_top(
         # Mineral moleculetype(s): one self-contained .itp per slab, #included like the
         # water/ion topologies (local 1-based indexing + a shared '#ifdef POSRES' block).
         if has_mineral:
+            _is_clayff = (str(mineral_ff).lower() == 'clayff'
+                          or any(d.upper().startswith('CLAYFF') for d in _minff_flags))
             _mineral_itp_files = _write_mineral_itp_files(
-                out_top, itp_merged, angle_ka=angle_ka, posres_fc=posres_fc)
+                out_top, itp_merged, angle_ka=angle_ka, posres_fc=posres_fc,
+                oh_bond=CLAYFF_OH_BOND if _is_clayff else None)
             if _mineral_itp_files:
                 f.write('; Mineral/s\n')
                 for _fn, _ in _mineral_itp_files:
@@ -1283,20 +1353,41 @@ def write_merged_top(
     # ------------------------------------------------------------------
     # Write .gro
     # ------------------------------------------------------------------
+    # Monatomic ions take min.ff/ions.itp's atom name (residue 'Na', atom 'Na+'), so the
+    # .gro matches the topology and grompp does not warn about every ion's name.
+    _gro_atoms = atoms_merged
+    if has_ions and ion_model:
+        from .composition import classify_atom, _gromacs_mol_name, _mineral_atomtypes
+        from .gromacs.atom_workflow import ion_atom_names
+        _names = ion_atom_names()
+        _mt = _mineral_atomtypes()
+        _gro_atoms = []
+        for a in atoms_merged:
+            if classify_atom(a, _mt) == 'ion':
+                _mol = _gromacs_mol_name(a)
+                _mol = _remap_ion_molnames([(_mol, 1)], ion_model)[0][0]
+                if _mol in _names:
+                    a = dict(a, type=_names[_mol])
+            _gro_atoms.append(a)
     try:
-        write_gro_fn(atoms_merged, box_merged, out_gro)
+        write_gro_fn(_gro_atoms, box_merged, out_gro)
     except Exception:
         # Fallback: write minimal GRO manually
-        _write_gro_fallback(atoms_merged, box_merged, out_gro)
+        _write_gro_fallback(_gro_atoms, box_merged, out_gro)
 
     print(f'write_merged_top: wrote {out_top} ({len(atoms_merged)} atoms, '
           f'{len(component_labels)} component(s))')
 
 
-def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1000.0):
+def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1000.0,
+                                     oh_bond=None):
     """Write a single mineral [ moleculetype ] (+ [ atoms ]/[ bonds ]/[ angles ] and, if
     posres_fc is set, a shared '#ifdef POSRES [ position_restraints ]' restraining every
-    atom) to file object ``f``. All indices are the itp's own local 1-based nr."""
+    atom) to file object ``f``. All indices are the itp's own local 1-based nr.
+
+    ``oh_bond`` = (b0_nm, kb) writes those parameters explicitly on every O-H bond
+    line, overriding min.ff's [ bondtypes ] without editing min.ff. Used for CLAYFF,
+    whose O-H bond (0.1 nm, 463700) differs from MINFF's (0.09572, 441050)."""
     mt = itp.get('moleculetype', {})
     nrexcl = mt['nrexcl'][0] if 'nrexcl' in mt else 3
 
@@ -1334,7 +1425,13 @@ def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1
             if _lbl or (_d is not None and _d != ''):
                 _dstr = f" {float(_d):.4f}" if (_d is not None and _d != '') else ''
                 _cmt = f" ; {_lbl}{_dstr}"
-            f.write(f"{bonds['ai'][i]:>5} {bonds['aj'][i]:>5} {bonds['funct'][i]:>5}{_cmt}\n")
+            _par = ''
+            if oh_bond and _lbl:
+                _pair = _lbl.split('-')
+                if (len(_pair) == 2 and {p[:1].upper() for p in _pair} == {'O', 'H'}
+                        and any(p[:1] == 'O' for p in _pair)):
+                    _par = f" {float(oh_bond[0]):>8.5f} {float(oh_bond[1]):>10.1f}"
+            f.write(f"{bonds['ai'][i]:>5} {bonds['aj'][i]:>5} {bonds['funct'][i]:>5}{_par}{_cmt}\n")
         f.write('\n')
 
     angles = itp.get('angles', {})
@@ -1372,7 +1469,7 @@ def _write_one_mineral_moleculetype(f, itp, molname, angle_ka=500.0, posres_fc=1
         f.write('#endif\n\n')
 
 
-def _write_mineral_itp_files(out_top, itp_merged, angle_ka=500.0, posres_fc=1000.0):
+def _write_mineral_itp_files(out_top, itp_merged, angle_ka=500.0, posres_fc=1000.0, oh_bond=None):
     """Write each mineral [ moleculetype ] to its own ``minN.itp`` next to ``out_top`` and
     return a list of (filename, molname) to #include from the .top — mirroring the water/ion
     layout. Names are deduped exactly as merge_top() deduped the [ molecules ] entries
@@ -1401,7 +1498,8 @@ def _write_mineral_itp_files(out_top, itp_merged, angle_ka=500.0, posres_fc=1000
         fname = f"min{n}.itp"
         with open(os.path.join(out_dir, fname), 'w', encoding='utf-8') as mf:
             mf.write(f'; {provenance_string()} — mineral moleculetype {molname}\n\n')
-            _write_one_mineral_moleculetype(mf, itp, molname, angle_ka=angle_ka, posres_fc=posres_fc)
+            _write_one_mineral_moleculetype(mf, itp, molname, angle_ka=angle_ka, posres_fc=posres_fc,
+                                            oh_bond=oh_bond)
         files.append((fname, molname))
     return files
 
