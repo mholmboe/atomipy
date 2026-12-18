@@ -486,6 +486,8 @@ typed = ap.minff(atoms, Box=Box_dim)
 ap.write_itp(typed, Box=Box_dim, file_path="structure.itp")
 ```
 
+When you run `gmx grompp` on the resulting `.itp`, expect a note that a number of atoms "are not bound by a potential or constraint to any other atom in the same moleculetype". It is harmless. GROMACS counts only two-atom interactions in that check, so the O-M-O and M-O-H angles written by `write_itp` do not register, and the metals and bridging oxygens are reported even though angle terms hold them. See the [MINFF README](https://github.com/mholmboe/minff#the-grompp-note-about-atoms-not-bound-by-a-potential) for the detail.
+
 Convenient helpers:
 - `scripts/run_create_itp_example.py` shows a minimal end-to-end MINFF + ITP + typed PDB workflow.
 - `scripts/run_minff2n2t.py` generates a MINFF-typed `.n2t` mapping for gmx x2top.
